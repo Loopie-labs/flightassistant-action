@@ -1,7 +1,5 @@
 name: "FlightAssistant flight analysis"
-description: >-
-  Upload PX4 .ulg logs to FlightAssistant with the `fa` CLI, wait for the diagnosis, write a summary
-  to the job page, post (or update) one PR comment, and fail the job when findings reach a severity.
+description: "Analyze PX4 .ulg flight logs with FlightAssistant, post a PR summary, and fail CI on severity thresholds."
 branding:
   icon: "navigation"
   color: "blue"
