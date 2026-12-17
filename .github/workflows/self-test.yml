@@ -1,0 +1,92 @@
+name: Action self-test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    name: Analyze on push (self-test)
+    runs-on: ubuntu-latest
+    env:
+      API_URL: http://127.0.0.1:8787/v1
+      API_KEY: fa_selftest_key
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Loopie-labs/flightassistant-clients
+          path: _clients
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: _clients/cli/package-lock.json
+
+      - name: Build CLI from flightassistant-clients
+        run: npm --prefix _clients/cli ci && npm --prefix _clients/cli run build
+
+      - name: Start mock FlightAssistant API
+        run: |
+          nohup node test/mock-server.mjs > "$RUNNER_TEMP/test-api.log" 2>&1 &
+          for _ in $(seq 1 20); do curl -fs http://127.0.0.1:8787/__uploads >/dev/null && exit 0; sleep 0.5; done
+          cat "$RUNNER_TEMP/test-api.log"; exit 1
+
+      - name: Commit an older log, then a push with two new test flights
+        id: logs
+        run: |
+          git config user.name "self-test"
+          git config user.email "self-test@example.invalid"
+          node test/make-log.mjs "flight-logs/old hover.ulg"
+          git add flight-logs && git commit -qm "Older flight"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          node test/make-log.mjs flight-logs/2026-12-11_vibration.ulg flight-logs/2026-12-11_survey.ulg
+          git add flight-logs && git commit -qm "Two new test flights"
+
+      - name: Analyze only the logs added in the second commit
+        id: push
+        continue-on-error: true
+        uses: ./
+        with:
+          path: flight-logs
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          changed-only: "true"
+          changed-base: ${{ steps.logs.outputs.base }}
+          fail-on: high
+          comment-on-pr: "false"
+          label: self-test
+
+      - name: Push with no new logs
+        id: nothing
+        uses: ./
+        with:
+          path: flight-logs
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          changed-only: "true"
+          changed-base: HEAD
+          comment-on-pr: "false"
+
+      - name: Verify uploaded files and outcomes
+        env:
+          PUSH_OUTCOME: ${{ steps.push.outcome }}
+          NOTHING_SKIPPED: ${{ steps.nothing.outputs.skipped }}
+        run: |
+          uploads=$(curl -fs http://127.0.0.1:8787/__uploads)
+          echo "Uploaded: $uploads"
+          echo "Push step: $PUSH_OUTCOME (expected failure: high finding)"
+          echo "No-change step skipped: $NOTHING_SKIPPED (expected true)"
+          test "$PUSH_OUTCOME" = "failure"
+          test "$NOTHING_SKIPPED" = "true"
+          test "$uploads" = '{"files":["2026-12-11_survey.ulg","2026-12-11_vibration.ulg"]}' \
+            || test "$uploads" = '{"files":["2026-12-11_vibration.ulg","2026-12-11_survey.ulg"]}'

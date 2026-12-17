@@ -1,0 +1,19 @@
+# Contributing to FlightAssistant GitHub Action
+
+Thank you for contributing!
+
+## Developer Certificate of Origin (DCO)
+
+All contributions require a `Signed-off-by` line in every commit certifying that you have the right to submit the work under the Apache-2.0 license (`git commit -s`):
+
+```text
+Signed-off-by: Your Name <you@example.com>
+```
+
+## License
+
+Contributions are licensed under the [Apache License, Version 2.0](./LICENSE).
+
+## Trademark Notice
+
+"FlightAssistant", the `@flightassistant` npm scope, and "Loopie Labs" are trademarks of Loopie Labs. The Apache-2.0 license grants rights to the code in this repository, not trademark rights to use the FlightAssistant name or branding for third-party forks or hosted services.

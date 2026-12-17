@@ -1,0 +1,141 @@
+name: "FlightAssistant flight analysis"
+description: >-
+  Upload PX4 .ulg logs to FlightAssistant with the `fa` CLI, wait for the diagnosis, write a summary
+  to the job page, post (or update) one PR comment, and fail the job when findings reach a severity.
+branding:
+  icon: "navigation"
+  color: "blue"
+
+inputs:
+  path:
+    description: "A .ulg file or a folder of .ulg files (space-separated list allowed)."
+    required: true
+  api-key:
+    description: "FlightAssistant API key. Store it as a repository secret, e.g. secrets.FLIGHTASSISTANT_API_KEY."
+    required: true
+  fail-on:
+    description: "Fail the job when any finding is at or above: critical | high | medium | low | none."
+    required: false
+    default: "high"
+  recursive:
+    description: "Include .ulg files in subfolders when `path` is a folder."
+    required: false
+    default: "true"
+  comment-on-pr:
+    description: "Post or update one PR comment with the summary (needs pull-requests: write)."
+    required: false
+    default: "true"
+  changed-only:
+    description: >-
+      Analyze only the .ulg files under `path` that this push or pull request added or changed.
+      Needs actions/checkout. When nothing changed, the job passes without uploading anything.
+    required: false
+    default: "false"
+  changed-base:
+    description: "Commit to compare with when changed-only is true. Defaults to the push's previous commit or the pull request's base."
+    required: false
+    default: ""
+  label:
+    description: "Optional label for the uploaded flights (for example the commit or run name)."
+    required: false
+    default: ""
+  cli-version:
+    description: "Version range of @flightassistant/cli to run with npx."
+    required: false
+    default: "^1.2.0"
+  cli-path:
+    description: "Path to a local build of the CLI (cli/dist/cli.js) to run instead of the npm package. For testing the action."
+    required: false
+    default: ""
+  api-url:
+    description: "Optional API base URL (for a private FlightAssistant deployment)."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "fa exit code: 0 ok, 1 error, 3 findings at or above fail-on."
+    value: ${{ steps.fa.outputs.exit_code }}
+  report-path:
+    description: "Path to the Markdown report."
+    value: ${{ steps.fa.outputs.report_path }}
+  skipped:
+    description: "true when changed-only found no new or changed logs, so nothing was analyzed."
+    value: ${{ steps.fa.outputs.skipped }}
+  files:
+    description: "With changed-only, how many new or changed logs were analyzed."
+    value: ${{ steps.fa.outputs.files }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Analyze flight logs with FlightAssistant
+      id: fa
+      shell: bash
+      env:
+        FLIGHTASSISTANT_API_KEY: ${{ inputs.api-key }}
+        FLIGHTASSISTANT_API_URL: ${{ inputs.api-url }}
+        FA_PATH: ${{ inputs.path }}
+        FA_FAIL_ON: ${{ inputs.fail-on }}
+        FA_RECURSIVE: ${{ inputs.recursive }}
+        FA_LABEL: ${{ inputs.label }}
+        FA_CLI_VERSION: ${{ inputs.cli-version }}
+        FA_CLI_PATH: ${{ inputs.cli-path }}
+        FA_CHANGED_ONLY: ${{ inputs.changed-only }}
+        FA_CHANGED_BASE: ${{ inputs.changed-base }}
+        FLIGHTASSISTANT_NO_UPDATE_CHECK: "1"
+      run: bash "${GITHUB_ACTION_PATH}/analyze.sh"
+
+    - name: Comment on the pull request
+      if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' && steps.fa.outputs.skipped != 'true'
+      uses: actions/github-script@v7
+      env:
+        REPORT_PATH: ${{ steps.fa.outputs.report_path }}
+      with:
+        script: |
+          const fs = require("node:fs");
+          const reportPath = process.env.REPORT_PATH;
+          if (!reportPath || !fs.existsSync(reportPath)) return;
+          const body = fs.readFileSync(reportPath, "utf8").slice(0, 65000);
+          const marker = "<!-- flightassistant-report -->";
+          try {
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === "string" && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+          } catch (err) {
+            core.warning(`Could not post PR comment (fork PR or read-only token): ${err?.message || err}`);
+          }
+
+    - name: Fail when findings reach the threshold
+      if: steps.fa.outputs.exit_code != '0'
+      shell: bash
+      run: |
+        case "${{ steps.fa.outputs.exit_code }}" in
+          3) echo "::error::FlightAssistant found issues at or above '${{ inputs.fail-on }}'. See the job summary." ;;
+          *) echo "::error::FlightAssistant analysis failed (exit ${{ steps.fa.outputs.exit_code }}). See the log above." ;;
+        esac
+        exit 1
