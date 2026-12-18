@@ -120,7 +120,7 @@ run_cli() {
   if [[ -n "${FA_CLI_PATH:-}" ]]; then
     node "${FA_CLI_PATH}" "${ARGS[@]}" 2>"${CLI_ERR}"
   else
-    npx --yes "@flightassistant/cli@${FA_CLI_VERSION:-^1.2.0}" "${ARGS[@]}" 2>"${CLI_ERR}"
+    npx --yes "@flightassistant/cli@${FA_CLI_VERSION:-^1.3.0}" "${ARGS[@]}" 2>"${CLI_ERR}"
   fi
   local rc=$?
   cat "${CLI_ERR}" >&2

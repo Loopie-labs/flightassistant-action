@@ -77,7 +77,7 @@ See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a
 | `changed-only` | no | `false` | Analyze only `.ulg` files added or modified in this push or pull request. |
 | `changed-base` | no | push `before` / PR base | Commit SHA to diff against when `changed-only` is `true`. |
 | `label` | no | — | Optional label stored with the uploaded flight(s). |
-| `cli-version` | no | `^1.2.0` | Version range of `@flightassistant/cli` run via `npx` (use `^1.3.0` for V2 gate flags). |
+| `cli-version` | no | `^1.3.0` | Version range of `@flightassistant/cli` run via `npx` (use `^1.3.0` for V2 gate flags). |
 | `cli-path` | no | — | Optional path to a local CLI build (`cli/dist/cli.js`) for testing. |
 | `api-url` | no | — | Optional FlightAssistant API base URL (for self-hosted deployments). |
 
