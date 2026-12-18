@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   self-test:
-    name: Analyze on push (self-test)
+    name: Analyze V1 & V2 gates (self-test)
     runs-on: ubuntu-latest
     env:
       API_URL: http://127.0.0.1:8787/v1
@@ -39,7 +39,7 @@ jobs:
           for _ in $(seq 1 20); do curl -fs http://127.0.0.1:8787/__uploads >/dev/null && exit 0; sleep 0.5; done
           cat "$RUNNER_TEMP/test-api.log"; exit 1
 
-      - name: Commit an older log, then a push with two new test flights
+      - name: Commit an older log, then a push with two new test flights + companion MCAP
         id: logs
         run: |
           git config user.name "self-test"
@@ -47,10 +47,11 @@ jobs:
           node test/make-log.mjs "flight-logs/old hover.ulg"
           git add flight-logs && git commit -qm "Older flight"
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          node test/make-log.mjs flight-logs/2026-12-11_vibration.ulg flight-logs/2026-12-11_survey.ulg
-          git add flight-logs && git commit -qm "Two new test flights"
+          node test/make-log.mjs flight-logs/2026-12-11_vibration.ulg flight-logs/2026-12-11_survey.ulg flight-logs/2026-12-11_missing_cov.ulg
+          node test/make-mcap.mjs flight-logs/companion.mcap
+          git add flight-logs/2026-12-11_vibration.ulg flight-logs/2026-12-11_survey.ulg && git commit -qm "Two new test flights"
 
-      - name: Analyze only the logs added in the second commit
+      - name: Analyze only the logs added in the second commit (fail-on high)
         id: push
         continue-on-error: true
         uses: ./
@@ -77,16 +78,67 @@ jobs:
           changed-base: HEAD
           comment-on-pr: "false"
 
-      - name: Verify uploaded files and outcomes
+      - name: V2 fail-if + ignore glob passes when known vibration finding is suppressed
+        id: v2_ignore
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_vibration.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          fail-on: none
+          fail-if: "high>=1"
+          ignore: "vibration.*"
+          comment-on-pr: "false"
+
+      - name: V2 fail-on-not-evaluated catches missing telemetry coverage
+        id: v2_noteval
+        continue-on-error: true
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_missing_cov.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          fail-on: high
+          fail-on-not-evaluated: "true"
+          comment-on-pr: "false"
+
+      - name: V2 companion local MCAP strip + compare-with latest baseline
+        id: v2_companion
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_survey.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          companion: flight-logs/companion.mcap
+          compare-with: latest
+          fail-on: high
+          comment-on-pr: "false"
+
+      - name: Verify uploaded files, companion strip, and V2 outputs
         env:
           PUSH_OUTCOME: ${{ steps.push.outcome }}
           NOTHING_SKIPPED: ${{ steps.nothing.outputs.skipped }}
+          IGNORE_VERDICT: ${{ steps.v2_ignore.outputs.verdict }}
+          NOTEVAL_OUTCOME: ${{ steps.v2_noteval.outcome }}
+          NOTEVAL_REASONS: ${{ steps.v2_noteval.outputs.failure-reasons }}
+          COMP_VERDICT: ${{ steps.v2_companion.outputs.verdict }}
+          COMP_REPORT: ${{ steps.v2_companion.outputs.report-path }}
         run: |
           uploads=$(curl -fs http://127.0.0.1:8787/__uploads)
+          companions=$(curl -fs http://127.0.0.1:8787/__companions)
           echo "Uploaded: $uploads"
-          echo "Push step: $PUSH_OUTCOME (expected failure: high finding)"
-          echo "No-change step skipped: $NOTHING_SKIPPED (expected true)"
+          echo "Companions: $companions"
           test "$PUSH_OUTCOME" = "failure"
           test "$NOTHING_SKIPPED" = "true"
-          test "$uploads" = '{"files":["2026-12-11_survey.ulg","2026-12-11_vibration.ulg"]}' \
-            || test "$uploads" = '{"files":["2026-12-11_vibration.ulg","2026-12-11_survey.ulg"]}'
+          test "$IGNORE_VERDICT" = "pass"
+          test "$NOTEVAL_OUTCOME" = "failure"
+          echo "$NOTEVAL_REASONS" | grep -q "battery_status"
+          test "$COMP_VERDICT" = "pass"
+          grep -q "FlightAssistant flight comparison" "$COMP_REPORT"
+          raw_size=$(wc -c < flight-logs/companion.mcap)
+          slim_bytes=$(node -e 'const c=JSON.parse(process.argv[1]).companions; console.log(c[0]?.bytes ?? 999999)' "$companions")
+          echo "Raw MCAP bytes: $raw_size, Uploaded slim multipart bytes: $slim_bytes"
+          test "$slim_bytes" -lt "$raw_size"

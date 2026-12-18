@@ -1,10 +1,46 @@
 #!/usr/bin/env bash
 # Runs `fa analyze` for the flight-analysis action. Inputs arrive as FA_* environment variables.
-# Outputs: exit_code (0 ok, 1 error, 3 findings at or above fail-on), report_path, skipped, files.
+# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, skipped, files.
 set -uo pipefail
 
 REPORT="${RUNNER_TEMP:-/tmp}/flightassistant-report.md"
+EVAL_FILE="${RUNNER_TEMP:-/tmp}/flightassistant-eval.json"
+CLI_ERR="${RUNNER_TEMP:-/tmp}/flightassistant-cli.err"
+mkdir -p "$(dirname "${REPORT}")"
 output() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
+
+emit_eval_outputs() {
+  local code="$1"
+  if [[ -s "${EVAL_FILE}" ]]; then
+    node -e '
+      const fs = require("node:fs");
+      const ev = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const outPath = process.argv[2];
+      const emitAnns = process.argv[3] === "true";
+      const esc = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+      const reasons = Array.isArray(ev.failure_reasons) ? ev.failure_reasons.join("; ").replace(/[\r\n]+/g, " ") : "";
+      const counts = JSON.stringify(ev.finding_counts || {});
+      if (outPath && outPath !== "/dev/null") {
+        fs.appendFileSync(outPath, `verdict=${ev.verdict || "pass"}\nfailure_reasons=${reasons}\nfinding_counts=${counts}\n`);
+      }
+      if (emitAnns && Array.isArray(ev.annotations)) {
+        for (const a of ev.annotations) {
+          const level = a.level === "warning" ? "warning" : "error";
+          process.stdout.write(`::${level}::${esc(a.message)}\n`);
+        }
+      }
+    ' "${EVAL_FILE}" "${GITHUB_OUTPUT:-/dev/null}" "${FA_ANNOTATIONS:-true}"
+  else
+    if [[ "${code}" == "0" ]]; then
+      output verdict "pass"
+    else
+      output verdict "fail"
+    fi
+    output failure_reasons ""
+    output finding_counts "{}"
+  fi
+}
+
 finish() {
   # $1 = exit code, $2 = skipped (true|false)
   { echo "<!-- flightassistant-report -->"; cat "${REPORT}"; } > "${REPORT}.tmp" && mv "${REPORT}.tmp" "${REPORT}"
@@ -12,8 +48,11 @@ finish() {
   output exit_code "$1"
   output report_path "${REPORT}"
   output skipped "$2"
+  emit_eval_outputs "$1"
   exit 0
 }
+
+rm -f "${REPORT}" "${EVAL_FILE}" "${CLI_ERR}"
 
 if [[ -z "${FLIGHTASSISTANT_API_URL:-}" ]]; then unset FLIGHTASSISTANT_API_URL; fi
 if [[ -z "${FLIGHTASSISTANT_API_KEY:-}" ]]; then
@@ -64,17 +103,41 @@ else
   TARGETS=("${ROOTS[@]}")
 fi
 
-ARGS=(analyze "${TARGETS[@]}" --md -o "${REPORT}" --fail-on "${FA_FAIL_ON}" --quiet --no-color)
-if [[ "${FA_RECURSIVE:-true}" == "true" ]]; then ARGS+=(--recursive); fi
-if [[ -n "${FA_LABEL:-}" ]]; then ARGS+=(--label "${FA_LABEL}"); fi
+build_args() {
+  local with_eval="$1"
+  ARGS=(analyze "${TARGETS[@]}" --md -o "${REPORT}" --fail-on "${FA_FAIL_ON:-high}" --quiet --no-color)
+  if [[ "${FA_RECURSIVE:-true}" == "true" ]]; then ARGS+=(--recursive); fi
+  if [[ -n "${FA_LABEL:-}" ]]; then ARGS+=(--label "${FA_LABEL}"); fi
+  if [[ -n "${FA_FAIL_IF:-}" ]]; then ARGS+=(--fail-if "${FA_FAIL_IF}"); fi
+  if [[ -n "${FA_IGNORE:-}" ]]; then ARGS+=(--ignore "${FA_IGNORE}"); fi
+  if [[ "${FA_FAIL_ON_NOT_EVALUATED:-false}" == "true" ]]; then ARGS+=(--fail-on-not-evaluated); fi
+  if [[ -n "${FA_COMPARE_WITH:-}" ]]; then ARGS+=(--compare-with "${FA_COMPARE_WITH}"); fi
+  if [[ -n "${FA_COMPANION:-}" ]]; then ARGS+=(--companion "${FA_COMPANION}"); fi
+  if [[ "${with_eval}" == "true" ]]; then ARGS+=(--eval-out "${EVAL_FILE}"); fi
+}
 
-rm -f "${REPORT}"
-if [[ -n "${FA_CLI_PATH:-}" ]]; then
-  node "${FA_CLI_PATH}" "${ARGS[@]}"
-else
-  npx --yes "@flightassistant/cli@${FA_CLI_VERSION}" "${ARGS[@]}"
-fi
+run_cli() {
+  if [[ -n "${FA_CLI_PATH:-}" ]]; then
+    node "${FA_CLI_PATH}" "${ARGS[@]}" 2>"${CLI_ERR}"
+  else
+    npx --yes "@flightassistant/cli@${FA_CLI_VERSION:-^1.2.0}" "${ARGS[@]}" 2>"${CLI_ERR}"
+  fi
+  local rc=$?
+  cat "${CLI_ERR}" >&2
+  return "${rc}"
+}
+
+build_args "true"
+run_cli
 CODE=$?
+
+if [[ ${CODE} -eq 2 && -z "${FA_FAIL_IF:-}" && -z "${FA_IGNORE:-}" && "${FA_FAIL_ON_NOT_EVALUATED:-false}" != "true" && -z "${FA_COMPARE_WITH:-}" && -z "${FA_COMPANION:-}" ]] && grep -q -- "--eval-out" "${CLI_ERR}"; then
+  echo "::warning::Installed @flightassistant/cli does not support V2 --eval-out; retrying in V1 compatibility mode (set cli-version: ^1.3.0 for V2 gates)."
+  build_args "false"
+  run_cli
+  CODE=$?
+fi
+
 if [[ ! -s "${REPORT}" ]]; then
   printf '## FlightAssistant: **ERROR**\n\nThe analysis did not produce a report (exit code %s). See the job log.\n' "${CODE}" > "${REPORT}"
 fi

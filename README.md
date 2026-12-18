@@ -1,8 +1,8 @@
 # FlightAssistant GitHub Action
 
-Upload PX4 `.ulg` flight logs to [FlightAssistant](https://flightassistant.app) in CI, write a summary to the GitHub job summary, keep one PR comment updated with findings, and fail the check when findings reach a severity threshold.
+Upload PX4 `.ulg` (and optional ROS 2 `.mcap` / `.db3` / MAVSDK `.jsonl` companion) flight logs to [FlightAssistant](https://flightassistant.app) in CI, strip bulk camera/LiDAR sensors locally before any companion data leaves your runner, gate PRs with compound rules and suppressions, compare against baseline flights, and post one updated PR summary comment.
 
-## Usage
+## Usage (V2)
 
 ```yaml
 name: Flight log analysis
@@ -25,25 +25,39 @@ jobs:
         with:
           lfs: true
 
-      - uses: Loopie-labs/flightassistant-action@v1
+      - uses: Loopie-labs/flightassistant-action@main
         with:
           path: flight-logs
           api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
           changed-only: "true"
-          fail-on: high
+          fail-on: none
+          fail-if: "critical>=1, high>=2"
+          ignore: "vibration.expected_bench_*"
+          fail-on-not-evaluated: "true"
+          cli-version: "^1.3.0"
           label: ${{ github.ref_name }}@${{ github.sha }}
 ```
 
-### Analyzing a log produced earlier in the job (e.g. SITL)
+### SITL + Companion MCAP + Baseline Regression Diff
+
+Camera frames, point clouds, and LiDAR topics inside `.mcap` are stripped locally on the runner before upload so only lightweight boundary telemetry leaves CI:
 
 ```yaml
-- run: ./scripts/run_sitl_mission.sh   # produces out/flight.ulg
-- uses: Loopie-labs/flightassistant-action@v1
+- run: ./scripts/run_sitl_mission.sh   # produces out/flight.ulg and out/companion.mcap
+- uses: Loopie-labs/flightassistant-action@main
   with:
     path: out/flight.ulg
+    companion: out/companion.mcap
+    compare-with: latest
     api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
-    fail-on: high
+    fail-if: "critical>=1, high>=1"
+    fail-on-not-evaluated: "true"
+    cli-version: "^1.3.0"
 ```
+
+### Scheduled Fleet Drift Digests
+
+See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a ready-to-copy cron workflow that sends weekly Slack/Discord fleet drift digests via `fa fleet --webhook`.
 
 ## Inputs
 
@@ -52,12 +66,18 @@ jobs:
 | `path` | yes | — | A `.ulg` file or folder of `.ulg` files (space-separated list allowed). |
 | `api-key` | yes | — | FlightAssistant API key (store as a repository secret). |
 | `fail-on` | no | `high` | Fail when any finding is at or above `critical`, `high`, `medium`, `low`, or `none`. |
+| `fail-if` | no | `""` | Compound severity rules (e.g. `critical>=1, high>=3`). Requires CLI `>=1.3.0`. |
+| `ignore` | no | `""` | Comma-separated finding IDs or title globs to exclude from CI gating. |
+| `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). |
+| `compare-with` | no | `""` | Baseline flight ID or `latest` to append a regression diff table (single-flight runs only). |
+| `companion` | no | `""` | Optional `.mcap`, `.db3`, or `.jsonl` companion log (bulk sensors stripped locally). |
+| `annotations` | no | `true` | Emit GitHub workflow annotations (`::error::`/`::warning::`) from gate findings. |
 | `recursive` | no | `true` | Include `.ulg` files in subfolders when `path` is a folder. |
 | `comment-on-pr` | no | `true` | Post or update a single PR summary comment (requires `pull-requests: write`). |
 | `changed-only` | no | `false` | Analyze only `.ulg` files added or modified in this push or pull request. |
 | `changed-base` | no | push `before` / PR base | Commit SHA to diff against when `changed-only` is `true`. |
 | `label` | no | — | Optional label stored with the uploaded flight(s). |
-| `cli-version` | no | `^1.2.0` | Version range of `@flightassistant/cli` run via `npx`. |
+| `cli-version` | no | `^1.2.0` | Version range of `@flightassistant/cli` run via `npx` (use `^1.3.0` for V2 gate flags). |
 | `cli-path` | no | — | Optional path to a local CLI build (`cli/dist/cli.js`) for testing. |
 | `api-url` | no | — | Optional FlightAssistant API base URL (for self-hosted deployments). |
 
@@ -65,15 +85,18 @@ jobs:
 
 | Output | Description |
 | --- | --- |
-| `exit-code` | `0` ok, `1` runtime/upload/auth error, `3` findings at or above `fail-on`. |
+| `exit-code` | `0` ok, `1` runtime/upload/auth error, `2` usage error, `3` CI gate failed. |
+| `verdict` | CI gate verdict (`pass` or `fail`). |
+| `failure-reasons` | Semicolon-separated list of triggered CI gate rule(s). |
+| `finding-counts` | JSON map of active finding counts by severity (`total`, `critical`, `high`, `medium`, `low`, `info`). |
 | `report-path` | Path to the generated Markdown report. |
 | `skipped` | `true` when `changed-only` found no new or changed `.ulg` files. |
 | `files` | Number of `.ulg` files analyzed when `changed-only` is `true`. |
 
 ## Data, Retention & Fork PRs
 
-- Logs passed to this action are uploaded to FlightAssistant for analysis. Raw `.ulg` files are deleted 14 days after upload; derived reports remain until you delete the flight (`fa delete <id>`).
-- Companion ROS bags are not uploaded or supported by this action.
+- Raw `.ulg` files uploaded to FlightAssistant are covered by the 14-day retention policy; derived reports stay available until deleted (`fa delete <id>`).
+- Companion `.mcap` bags passed via `companion:` have all camera, image, point-cloud, LiDAR, and VOXL image streams stripped locally on your runner before any companion bytes leave CI.
 - Pull requests from forks do not receive repository secrets, so the action fails rather than passing silently.
 
 ## License

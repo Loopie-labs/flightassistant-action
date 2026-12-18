@@ -1,5 +1,5 @@
 name: "FlightAssistant flight analysis"
-description: "Analyze PX4 .ulg flight logs with FlightAssistant, post a PR summary, and fail CI on severity thresholds."
+description: "Analyze PX4 .ulg + ROS 2 companion logs with FlightAssistant, gate PRs, diff baselines, and post PR summaries."
 branding:
   icon: "navigation"
   color: "blue"
@@ -15,6 +15,30 @@ inputs:
     description: "Fail the job when any finding is at or above: critical | high | medium | low | none."
     required: false
     default: "high"
+  fail-if:
+    description: "Optional compound severity rules (e.g. 'critical>=1, high>=3')."
+    required: false
+    default: ""
+  ignore:
+    description: "Comma-separated finding IDs or title globs to exclude from CI gating (e.g. 'vib.*,mag*')."
+    required: false
+    default: ""
+  fail-on-not-evaluated:
+    description: "Fail the job if any diagnostic capability was not evaluated due to missing or incomplete topics."
+    required: false
+    default: "false"
+  compare-with:
+    description: "Baseline flight ID or 'latest' to append a regression diff table (single-flight runs only)."
+    required: false
+    default: ""
+  companion:
+    description: "Optional .mcap, .db3, or .jsonl companion log (bulk sensors are stripped locally before upload)."
+    required: false
+    default: ""
+  annotations:
+    description: "Emit GitHub workflow annotations (::error::/::warning::) for gate findings."
+    required: false
+    default: "true"
   recursive:
     description: "Include .ulg files in subfolders when `path` is a folder."
     required: false
@@ -52,8 +76,17 @@ inputs:
 
 outputs:
   exit-code:
-    description: "fa exit code: 0 ok, 1 error, 3 findings at or above fail-on."
+    description: "fa exit code: 0 ok, 1 error, 2 usage error, 3 CI gate failed."
     value: ${{ steps.fa.outputs.exit_code }}
+  verdict:
+    description: "CI gate verdict: pass or fail."
+    value: ${{ steps.fa.outputs.verdict }}
+  failure-reasons:
+    description: "Semicolon-separated summary of triggered CI gate rule(s), if any."
+    value: ${{ steps.fa.outputs.failure_reasons }}
+  finding-counts:
+    description: "JSON map of active finding counts by severity (total, critical, high, medium, low, info)."
+    value: ${{ steps.fa.outputs.finding_counts }}
   report-path:
     description: "Path to the Markdown report."
     value: ${{ steps.fa.outputs.report_path }}
@@ -80,6 +113,12 @@ runs:
         FLIGHTASSISTANT_API_URL: ${{ inputs.api-url }}
         FA_PATH: ${{ inputs.path }}
         FA_FAIL_ON: ${{ inputs.fail-on }}
+        FA_FAIL_IF: ${{ inputs.fail-if }}
+        FA_IGNORE: ${{ inputs.ignore }}
+        FA_FAIL_ON_NOT_EVALUATED: ${{ inputs.fail-on-not-evaluated }}
+        FA_COMPARE_WITH: ${{ inputs.compare-with }}
+        FA_COMPANION: ${{ inputs.companion }}
+        FA_ANNOTATIONS: ${{ inputs.annotations }}
         FA_RECURSIVE: ${{ inputs.recursive }}
         FA_LABEL: ${{ inputs.label }}
         FA_CLI_VERSION: ${{ inputs.cli-version }}
@@ -131,9 +170,17 @@ runs:
     - name: Fail when findings reach the threshold
       if: steps.fa.outputs.exit_code != '0'
       shell: bash
+      env:
+        FA_REASONS: ${{ steps.fa.outputs.failure_reasons }}
       run: |
         case "${{ steps.fa.outputs.exit_code }}" in
-          3) echo "::error::FlightAssistant found issues at or above '${{ inputs.fail-on }}'. See the job summary." ;;
+          3)
+            if [[ -n "${FA_REASONS}" ]]; then
+              echo "::error::FlightAssistant CI gate failed (${FA_REASONS}). See the job summary."
+            else
+              echo "::error::FlightAssistant found issues at or above '${{ inputs.fail-on }}'. See the job summary."
+            fi
+            ;;
           *) echo "::error::FlightAssistant analysis failed (exit ${{ steps.fa.outputs.exit_code }}). See the log above." ;;
         esac
         exit 1
