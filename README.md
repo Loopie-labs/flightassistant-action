@@ -1,8 +1,14 @@
 # FlightAssistant GitHub Action
 
+[![Self-Test](https://github.com/Loopie-labs/flightassistant-action/actions/workflows/self-test.yml/badge.svg)](https://github.com/Loopie-labs/flightassistant-action/actions/workflows/self-test.yml)
+[![Release](https://img.shields.io/github/v/tag/Loopie-labs/flightassistant-action?label=version)](https://github.com/Loopie-labs/flightassistant-action/tags)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+
 Upload PX4 `.ulg` (and optional ROS 2 `.mcap` / `.db3` / MAVSDK `.jsonl` companion) flight logs to [FlightAssistant](https://flightassistant.app) in CI, strip bulk camera/LiDAR sensors locally before any companion data leaves your runner, gate PRs with compound rules and suppressions, compare against baseline flights, and post one updated PR summary comment.
 
-## Usage (V2)
+## Usage
+
+Pin workflows to a released major tag (`@v2`, or an immutable release tag like `@v2.0.0`) rather than `@main`. For v1-only workflows without `fail-if` or companion diffs, `@v1` (`v1.0.0`) is also available.
 
 ```yaml
 name: Flight log analysis
@@ -25,7 +31,7 @@ jobs:
         with:
           lfs: true
 
-      - uses: Loopie-labs/flightassistant-action@main
+      - uses: Loopie-labs/flightassistant-action@v2
         with:
           path: flight-logs
           api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
@@ -44,7 +50,7 @@ Camera frames, point clouds, and LiDAR topics inside `.mcap` are stripped locall
 
 ```yaml
 - run: ./scripts/run_sitl_mission.sh   # produces out/flight.ulg and out/companion.mcap
-- uses: Loopie-labs/flightassistant-action@main
+- uses: Loopie-labs/flightassistant-action@v2
   with:
     path: out/flight.ulg
     companion: out/companion.mcap
