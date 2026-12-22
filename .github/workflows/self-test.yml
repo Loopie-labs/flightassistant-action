@@ -28,10 +28,10 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: _clients/cli/package-lock.json
+          cache-dependency-path: _clients/package-lock.json
 
       - name: Build CLI from flightassistant-clients
-        run: npm --prefix _clients/cli ci && npm --prefix _clients/cli run build
+        run: npm --prefix _clients ci && npm --prefix _clients run build -w @flightassistant/cli
 
       - name: Start mock FlightAssistant API
         run: |
@@ -117,6 +117,41 @@ jobs:
           fail-on: high
           comment-on-pr: "false"
 
+      - name: Waivers file with an expired waiver does not hide the finding
+        id: expired
+        continue-on-error: true
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_vibration.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          waivers-file: test/expired-waivers.json
+          comment-on-pr: "false"
+
+      - name: Save a passing flight as a tagged baseline
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_survey.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          baseline-file: baselines.json
+          promote-baseline: main/x500
+          comment-on-pr: "false"
+
+      - name: Compare with the tagged baseline
+        id: tagged
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_survey.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          baseline-file: baselines.json
+          compare-with: tag:main/x500
+          comment-on-pr: "false"
+
       - name: Verify uploaded files, companion strip, and V2 outputs
         env:
           PUSH_OUTCOME: ${{ steps.push.outcome }}
@@ -126,6 +161,8 @@ jobs:
           NOTEVAL_REASONS: ${{ steps.v2_noteval.outputs.failure-reasons }}
           COMP_VERDICT: ${{ steps.v2_companion.outputs.verdict }}
           COMP_REPORT: ${{ steps.v2_companion.outputs.report-path }}
+          EXPIRED_OUTCOME: ${{ steps.expired.outcome }}
+          TAGGED_VERDICT: ${{ steps.tagged.outputs.verdict }}
         run: |
           uploads=$(curl -fs http://127.0.0.1:8787/__uploads)
           companions=$(curl -fs http://127.0.0.1:8787/__companions)
@@ -137,6 +174,9 @@ jobs:
           test "$NOTEVAL_OUTCOME" = "failure"
           echo "$NOTEVAL_REASONS" | grep -q "battery_status"
           test "$COMP_VERDICT" = "pass"
+          test "$EXPIRED_OUTCOME" = "failure"
+          test "$TAGGED_VERDICT" = "pass"
+          grep -q '"main/x500"' baselines.json
           grep -q "FlightAssistant flight comparison" "$COMP_REPORT"
           raw_size=$(wc -c < flight-logs/companion.mcap)
           slim_bytes=$(node -e 'const c=JSON.parse(process.argv[1]).companions; console.log(c[0]?.bytes ?? 999999)' "$companions")

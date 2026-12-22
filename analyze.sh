@@ -104,39 +104,33 @@ else
 fi
 
 build_args() {
-  local with_eval="$1"
-  ARGS=(analyze "${TARGETS[@]}" --md -o "${REPORT}" --fail-on "${FA_FAIL_ON:-high}" --quiet --no-color)
+  ARGS=(analyze "${TARGETS[@]}" --md -o "${REPORT}" --eval-out "${EVAL_FILE}" --fail-on "${FA_FAIL_ON:-high}" --quiet --no-color)
   if [[ "${FA_RECURSIVE:-true}" == "true" ]]; then ARGS+=(--recursive); fi
   if [[ -n "${FA_LABEL:-}" ]]; then ARGS+=(--label "${FA_LABEL}"); fi
   if [[ -n "${FA_FAIL_IF:-}" ]]; then ARGS+=(--fail-if "${FA_FAIL_IF}"); fi
   if [[ -n "${FA_IGNORE:-}" ]]; then ARGS+=(--ignore "${FA_IGNORE}"); fi
   if [[ "${FA_FAIL_ON_NOT_EVALUATED:-false}" == "true" ]]; then ARGS+=(--fail-on-not-evaluated); fi
+  if [[ -n "${FA_WAIVERS_FILE:-}" ]]; then ARGS+=(--waivers-file "${FA_WAIVERS_FILE}"); fi
   if [[ -n "${FA_COMPARE_WITH:-}" ]]; then ARGS+=(--compare-with "${FA_COMPARE_WITH}"); fi
+  if [[ -n "${FA_BASELINE_FILE:-}" ]]; then ARGS+=(--baseline-file "${FA_BASELINE_FILE}"); fi
+  if [[ -n "${FA_PROMOTE_BASELINE:-}" ]]; then ARGS+=(--promote-baseline "${FA_PROMOTE_BASELINE}"); fi
   if [[ -n "${FA_COMPANION:-}" ]]; then ARGS+=(--companion "${FA_COMPANION}"); fi
-  if [[ "${with_eval}" == "true" ]]; then ARGS+=(--eval-out "${EVAL_FILE}"); fi
 }
 
 run_cli() {
   if [[ -n "${FA_CLI_PATH:-}" ]]; then
     node "${FA_CLI_PATH}" "${ARGS[@]}" 2>"${CLI_ERR}"
   else
-    npx --yes "@flightassistant/cli@${FA_CLI_VERSION:-^1.3.0}" "${ARGS[@]}" 2>"${CLI_ERR}"
+    npx --yes "@flightassistant/cli@${FA_CLI_VERSION:-^1.4.0}" "${ARGS[@]}" 2>"${CLI_ERR}"
   fi
   local rc=$?
   cat "${CLI_ERR}" >&2
   return "${rc}"
 }
 
-build_args "true"
+build_args
 run_cli
 CODE=$?
-
-if [[ ${CODE} -eq 2 && -z "${FA_FAIL_IF:-}" && -z "${FA_IGNORE:-}" && "${FA_FAIL_ON_NOT_EVALUATED:-false}" != "true" && -z "${FA_COMPARE_WITH:-}" && -z "${FA_COMPANION:-}" ]] && grep -q -- "--eval-out" "${CLI_ERR}"; then
-  echo "::warning::Installed @flightassistant/cli does not support V2 --eval-out; retrying in V1 compatibility mode (set cli-version: ^1.3.0 for V2 gates)."
-  build_args "false"
-  run_cli
-  CODE=$?
-fi
 
 if [[ ! -s "${REPORT}" ]]; then
   printf '## FlightAssistant: **ERROR**\n\nThe analysis did not produce a report (exit code %s). See the job log.\n' "${CODE}" > "${REPORT}"
