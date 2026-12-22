@@ -42,4 +42,4 @@ jobs:
           if [[ -n "${FLIGHTASSISTANT_WEBHOOK_SECRET:-}" ]]; then
             ARGS+=(--webhook-secret "${FLIGHTASSISTANT_WEBHOOK_SECRET}")
           fi
-          npx --yes "@flightassistant/cli@^1.3.0" "${ARGS[@]}"
+          npx --yes "@flightassistant/cli@^1.4.0" "${ARGS[@]}"

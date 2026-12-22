@@ -8,7 +8,7 @@ Upload PX4 `.ulg` (and optional ROS 2 `.mcap` / `.db3` / MAVSDK `.jsonl` compani
 
 ## Usage
 
-Pin workflows to a released major tag (`@v2`, or an immutable release tag like `@v2.0.0`) rather than `@main`. For v1-only workflows without `fail-if` or companion diffs, `@v1` (`v1.0.0`) is also available.
+Pin workflows to a released major tag (`@v2`, or an immutable release tag like `@v2.0.0`) rather than `@main`. 
 
 ```yaml
 name: Flight log analysis
@@ -40,7 +40,6 @@ jobs:
           fail-if: "critical>=1, high>=2"
           ignore: "vibration.expected_bench_*"
           fail-on-not-evaluated: "true"
-          cli-version: "^1.3.0"
           label: ${{ github.ref_name }}@${{ github.sha }}
 ```
 
@@ -58,7 +57,26 @@ Camera frames, point clouds, and LiDAR topics inside `.mcap` are stripped locall
     api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
     fail-if: "critical>=1, high>=1"
     fail-on-not-evaluated: "true"
-    cli-version: "^1.3.0"
+```
+
+### Tagged baselines and waivers
+
+Save the flight from `main` as a baseline, then compare pull requests with it:
+
+```yaml
+- uses: Loopie-labs/flightassistant-action@v2
+  with:
+    path: out/flight.ulg
+    api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+    promote-baseline: main/x500          # on main; then commit .flightassistant/baselines.json
+    # compare-with: tag:main/x500        # on pull requests
+    waivers-file: .flightassistant/waivers.json
+```
+
+A waiver stops applying after its `expires` date, and the report says so:
+
+```json
+[{ "pattern": "vibration.*", "expires": "2027-01-31", "issue": "#12", "reason": "New mounts on order" }]
 ```
 
 ### Scheduled Fleet Drift Digests
@@ -72,10 +90,13 @@ See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a
 | `path` | yes | — | A `.ulg` file or folder of `.ulg` files (space-separated list allowed). |
 | `api-key` | yes | — | FlightAssistant API key (store as a repository secret). |
 | `fail-on` | no | `high` | Fail when any finding is at or above `critical`, `high`, `medium`, `low`, or `none`. |
-| `fail-if` | no | `""` | Compound severity rules (e.g. `critical>=1, high>=3`). Requires CLI `>=1.3.0`. |
+| `fail-if` | no | `""` | Compound severity rules (e.g. `critical>=1, high>=3`). |
 | `ignore` | no | `""` | Comma-separated finding IDs or title globs to exclude from CI gating. |
 | `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). |
-| `compare-with` | no | `""` | Baseline flight ID or `latest` to append a regression diff table (single-flight runs only). |
+| `waivers-file` | no | `""` | JSON file of findings to exclude, each with an optional expiry date, issue and reason. |
+| `compare-with` | no | `""` | Baseline flight ID, `latest` or `tag:<name>` to append a regression diff table (single-flight runs only). |
+| `baseline-file` | no | `.flightassistant/baselines.json` | JSON file that holds the tagged baselines. |
+| `promote-baseline` | no | `""` | When the gate passes, save this flight as the baseline with this tag. |
 | `companion` | no | `""` | Optional `.mcap`, `.db3`, or `.jsonl` companion log (bulk sensors stripped locally). |
 | `annotations` | no | `true` | Emit GitHub workflow annotations (`::error::`/`::warning::`) from gate findings. |
 | `recursive` | no | `true` | Include `.ulg` files in subfolders when `path` is a folder. |
@@ -83,7 +104,7 @@ See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a
 | `changed-only` | no | `false` | Analyze only `.ulg` files added or modified in this push or pull request. |
 | `changed-base` | no | push `before` / PR base | Commit SHA to diff against when `changed-only` is `true`. |
 | `label` | no | — | Optional label stored with the uploaded flight(s). |
-| `cli-version` | no | `^1.3.0` | Version range of `@flightassistant/cli` run via `npx` (use `^1.3.0` for V2 gate flags). |
+| `cli-version` | no | `^1.4.0` | Version range of `@flightassistant/cli` run via `npx`. |
 | `cli-path` | no | — | Optional path to a local CLI build (`cli/dist/cli.js`) for testing. |
 | `api-url` | no | — | Optional FlightAssistant API base URL (for self-hosted deployments). |
 
