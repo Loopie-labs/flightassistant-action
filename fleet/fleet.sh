@@ -3,10 +3,10 @@
 # Outputs: exit_code (0 ok, 1 error, 2 usage, 3 threshold breached), badge, alert_count, digest_json_path, report_path.
 set -uo pipefail
 
-DIGEST_JSON="${RUNNER_TEMP:-/tmp}/flightassistant-fleet-digest.json"
-REPORT="${RUNNER_TEMP:-/tmp}/flightassistant-fleet-report.md"
-CLI_ERR="${RUNNER_TEMP:-/tmp}/flightassistant-fleet-cli.err"
-mkdir -p "$(dirname "${REPORT}")"
+RUN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/flightassistant-fleet-XXXXXX")"
+DIGEST_JSON="${RUN_DIR}/digest.json"
+REPORT="${RUN_DIR}/report.md"
+CLI_ERR="${RUN_DIR}/cli.err"
 output() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 
 finish() {
@@ -23,8 +23,6 @@ finish() {
   fi
   exit 0
 }
-
-rm -f "${DIGEST_JSON}" "${REPORT}" "${CLI_ERR}"
 
 if [[ -z "${FLIGHTASSISTANT_API_URL:-}" ]]; then unset FLIGHTASSISTANT_API_URL; fi
 if [[ -z "${FLIGHTASSISTANT_API_KEY:-}" ]]; then
@@ -59,12 +57,18 @@ run_cli "${DIGEST_ARGS[@]}"
 CODE=$?
 
 if [[ -s "${DIGEST_JSON}" ]]; then
-  node -e '
+  if ! node -e '
     const fs = require("node:fs");
-    const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    let d;
+    try {
+      d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    } catch (err) {
+      process.stderr.write(`Invalid fleet digest JSON: ${err.message}\n`);
+      process.exit(1);
+    }
     const reportPath = process.argv[2];
     const outPath = process.argv[3];
-    const badge = String(d.badge || "HEALTHY");
+    const badge = String(d.badge || "HEALTHY").replace(/[\r\n]+/g, " ").trim();
     const count = Array.isArray(d.alerts) ? d.alerts.length : 0;
     const md = typeof d.markdown === "string" && d.markdown.trim()
       ? d.markdown.trimEnd() + "\n"
@@ -73,7 +77,13 @@ if [[ -s "${DIGEST_JSON}" ]]; then
     if (outPath && outPath !== "/dev/null") {
       fs.appendFileSync(outPath, `badge=${badge}\nalert_count=${count}\n`);
     }
-  ' "${DIGEST_JSON}" "${REPORT}" "${GITHUB_OUTPUT:-/dev/null}"
+  ' "${DIGEST_JSON}" "${REPORT}" "${GITHUB_OUTPUT:-/dev/null}"; then
+    rm -f "${DIGEST_JSON}"
+    printf '## FlightAssistant Fleet: **ERROR**\n\nThe fleet digest JSON could not be parsed.\n' > "${REPORT}"
+    output badge "ERROR"
+    output alert_count "0"
+    finish 1
+  fi
 else
   printf '## FlightAssistant Fleet: **ERROR**\n\nThe fleet check did not produce a digest (exit code %s). See the job log.\n' "${CODE}" > "${REPORT}"
   output badge "ERROR"
@@ -88,8 +98,11 @@ if [[ -n "${FA_WEBHOOK_URL:-}" ]]; then
   fi
   run_cli "${WEBHOOK_ARGS[@]}"
   WEBHOOK_CODE=$?
-  if [[ ${WEBHOOK_CODE} -ne 0 && ${CODE} -eq 0 ]]; then
-    CODE=${WEBHOOK_CODE}
+  if [[ ${WEBHOOK_CODE} -ne 0 ]]; then
+    echo "::warning::FlightAssistant fleet webhook delivery failed (exit ${WEBHOOK_CODE})."
+    if [[ ${CODE} -eq 0 ]]; then
+      CODE=${WEBHOOK_CODE}
+    fi
   fi
 fi
 

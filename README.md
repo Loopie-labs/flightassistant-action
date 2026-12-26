@@ -96,6 +96,16 @@ Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle dr
 
 See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a complete scheduled workflow.
 
+| Fleet Input / Output | Default | Description |
+| --- | --- | --- |
+| `api-key` *(required)* | — | FlightAssistant Team API key (`secrets.FLIGHTASSISTANT_API_KEY`). |
+| `min-level` | `watch` | Minimum alert level to include: `all`, `watch`, or `alert`. |
+| `fail-on` | `none` | Fail the job when fleet health reaches `watch` or `alert`. |
+| `webhook-url` / `webhook-secret` | `""` | Optional Slack, Discord, or JSON incoming webhook URL and HMAC secret. |
+| `notify-on` | `watch` | When to deliver the webhook: `always`, `watch`, or `alert`. |
+| `open-issue` / `issue-labels` | `false` / `fleet-drift` | Open/update one deduplicated issue per vehicle and auto-close when resolved (needs `issues: write`). |
+| Outputs | — | `exit-code`, `badge` (`HEALTHY`/`WATCH`/`ALERT`), `alert-count`, `digest-json-path`, `report-path`. |
+
 ## Inputs
 
 | Input | Required | Default | Description |

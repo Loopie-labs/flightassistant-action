@@ -45,6 +45,7 @@ export function planIssueOps(digest, existingIssues, { labels = [] } = {}) {
       name: String(a.vehicle_name || a.vehicle_id || "Fleet"),
       level: "watch",
       alerts: [],
+      insights: [],
     };
     if (levelRank(a.level) > levelRank(entry.level)) {
       entry.level = String(a.level).toLowerCase();
@@ -57,13 +58,18 @@ export function planIssueOps(digest, existingIssues, { labels = [] } = {}) {
     const rawId = v.id || v.name;
     if (!rawId) continue;
     const key = sanitizeKey(rawId);
-    if (!byVehicle.has(key)) {
+    const insights = Array.isArray(v.insights) ? v.insights.map(String).filter(Boolean) : [];
+    const existing = byVehicle.get(key);
+    if (!existing) {
       byVehicle.set(key, {
         key,
         name: String(v.name || v.id),
         level: String(v.status || "watch").toLowerCase(),
         alerts: [],
+        insights,
       });
+    } else if (existing.insights.length === 0 && insights.length > 0) {
+      existing.insights = insights;
     }
   }
 
@@ -98,6 +104,12 @@ export function planIssueOps(digest, existingIssues, { labels = [] } = {}) {
         lines.push(`- **[${lvl}]** ${msg}${next}`);
       }
       lines.push("");
+    } else if (entry.insights.length > 0) {
+      lines.push("### Insights");
+      for (const insight of entry.insights) {
+        lines.push(`- ${insight}`);
+      }
+      lines.push("");
     }
     if (dashboardUrl) {
       lines.push(`View full vehicle trends in [FlightAssistant](${dashboardUrl}).`);
@@ -128,7 +140,18 @@ export function planIssueOps(digest, existingIssues, { labels = [] } = {}) {
 
 export async function syncFleetIssues({ github, context, core, digestPath, labelsCsv }) {
   if (!digestPath || !fs.existsSync(digestPath)) return;
-  const digest = JSON.parse(fs.readFileSync(digestPath, "utf8"));
+  let digest;
+  try {
+    digest = JSON.parse(fs.readFileSync(digestPath, "utf8"));
+  } catch (err) {
+    core.warning(`Skipping fleet issue sync: invalid digest JSON (${err?.message || err}).`);
+    return;
+  }
+  if (!digest || typeof digest !== "object" || !digest.badge) {
+    core.warning("Skipping fleet issue sync: digest payload missing badge.");
+    return;
+  }
+
   const labels = String(labelsCsv || "")
     .split(",")
     .map((s) => s.trim())
@@ -144,13 +167,14 @@ export async function syncFleetIssues({ github, context, core, digestPath, label
     const ops = planIssueOps(digest, existingIssues, { labels });
 
     for (const item of ops.create) {
-      const created = await github.rest.issues.create({
+      const payload = {
         owner: context.repo.owner,
         repo: context.repo.repo,
         title: item.title,
         body: item.body,
-        labels: item.labels,
-      });
+        ...(item.labels.length > 0 ? { labels: item.labels } : {}),
+      };
+      const created = await github.rest.issues.create(payload);
       core.info(`Created fleet drift issue #${created.data.number}: ${item.title}`);
     }
     for (const item of ops.update) {

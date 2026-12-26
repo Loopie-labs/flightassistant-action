@@ -3,10 +3,10 @@
 # Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, eval_json_path, skipped, files.
 set -uo pipefail
 
-REPORT="${RUNNER_TEMP:-/tmp}/flightassistant-report.md"
-EVAL_FILE="${RUNNER_TEMP:-/tmp}/flightassistant-eval.json"
-CLI_ERR="${RUNNER_TEMP:-/tmp}/flightassistant-cli.err"
-mkdir -p "$(dirname "${REPORT}")"
+RUN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/flightassistant-XXXXXX")"
+REPORT="${RUN_DIR}/report.md"
+EVAL_FILE="${RUN_DIR}/eval.json"
+CLI_ERR="${RUN_DIR}/cli.err"
 output() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 
 emit_eval_outputs() {
