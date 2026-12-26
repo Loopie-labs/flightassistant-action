@@ -79,9 +79,45 @@ A waiver stops applying after its `expires` date, and the report says so:
 [{ "pattern": "vibration.*", "expires": "2027-01-31", "issue": "#12", "reason": "New mounts on order" }]
 ```
 
-### Scheduled Fleet Drift Digests
+### Scheduled Fleet Drift Monitor (`Loopie-labs/flightassistant-action/fleet@v2`)
 
-See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a ready-to-copy cron workflow that sends weekly Slack/Discord fleet drift digests via `fa fleet --webhook`.
+Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle drift (Team plan), send Slack/Discord digests, and optionally open/update one GitHub issue per drifting vehicle:
+
+```yaml
+- uses: Loopie-labs/flightassistant-action/fleet@v2
+  with:
+    api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+    min-level: watch
+    fail-on: alert
+    webhook-url: ${{ secrets.FLIGHTASSISTANT_WEBHOOK_URL }}
+    open-issue: "true"
+    issue-labels: fleet-drift
+```
+
+See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a complete scheduled workflow.
+
+With `open-issue: "true"`:
+
+- `min-level: alert` opens issues only for vehicles in alert. An issue already open stays up to date at watch.
+- An issue closes only when its vehicle reports `ok` and all its flights have health metrics. It stays open while the
+  vehicle is `learning` or has no data. A logged maintenance event or a tuning or firmware change can clear an alert.
+- Only issues opened by `github-actions[bot]` are updated or closed.
+- If you close an issue while its vehicle is still drifting, the next run opens a new one.
+- A sync that fails, for example without `issues: write`, warns and does not fail the job. Check `issue-sync`.
+- Do not run two syncs at once, or a vehicle can get two issues. The example workflow sets `concurrency`.
+- Issues show vehicle names and drift messages. In a public repository, anyone can read them.
+
+| Fleet Input / Output | Default | Description |
+| --- | --- | --- |
+| `api-key` *(required)* | — | FlightAssistant Team API key (`secrets.FLIGHTASSISTANT_API_KEY`). |
+| `min-level` | `watch` | Minimum alert level to include: `all`, `watch`, or `alert`. |
+| `fail-on` | `none` | Fail the job when fleet health reaches `watch` or `alert`. |
+| `webhook-url` / `webhook-secret` | `""` | Optional Slack, Discord, or JSON incoming webhook URL and HMAC secret. |
+| `notify-on` | `watch` | When to deliver the webhook: `always`, `watch`, or `alert`. |
+| `open-issue` / `issue-labels` | `false` / `fleet-drift` | Open/update one issue per drifting vehicle and close it when the vehicle is `ok` (needs `issues: write`). |
+| `api-url` | `""` | Optional FlightAssistant API base URL (for self-hosted deployments). |
+| `cli-version` | `^1.4.0` | Version range of `@flightassistant/cli` run via `npx`. |
+| Outputs | — | `exit-code`, `badge` (`HEALTHY`/`WATCH`/`ALERT`), `alert-count`, `digest-json-path`, `report-path`, `issue-sync` (`ok`/`failed`). |
 
 ## Inputs
 
@@ -117,6 +153,7 @@ See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a
 | `failure-reasons` | Semicolon-separated list of triggered CI gate rule(s). |
 | `finding-counts` | JSON map of active finding counts by severity (`total`, `critical`, `high`, `medium`, `low`, `info`). |
 | `report-path` | Path to the generated Markdown report. |
+| `eval-json-path` | Path to the machine-readable CI gate evaluation JSON (verdict, finding counts, annotations, and reasons). |
 | `skipped` | `true` when `changed-only` found no new or changed `.ulg` files. |
 | `files` | Number of `.ulg` files analyzed when `changed-only` is `true`. |
 

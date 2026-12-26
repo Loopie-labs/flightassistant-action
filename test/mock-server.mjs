@@ -5,11 +5,103 @@ import http from "node:http";
 
 const PORT = Number(process.env.MOCK_PORT || 8787);
 const KEY = process.env.MOCK_API_KEY || "fa_selftest_key";
+const EMPTY_FLEET_KEY = "fa_selftest_empty_fleet"; // an account without vehicles
+const NO_FLEET_KEY = "fa_selftest_no_fleet"; // the digest works, GET /v1/fleet fails
 const flights = new Map(); // id -> file name
 const companions = []; // [{ id, bytes }]
+const webhooks = []; // [{ webhook_url, min_level, notify_on, format }]
 const flightCompanions = new Set();
 const orderedIds = [];
 let next = 1;
+
+// Fleet data in the shape the real API sends. GET /v1/fleet lists every vehicle; the digest lists only those needing
+// attention, keeps 10 alerts, and takes its badge from all alerts, whatever min_level asked for.
+const vehicle = (id, name, status, extra = {}) => ({
+  id, name, health: { status }, alerts: [], alert_count: 0, insights: [], pending_metrics: 0, ...extra,
+});
+const drifting = (id, name, level, metric, message, action, title) =>
+  vehicle(id, name, level, {
+    alerts: [{ metric, level, message, action }],
+    alert_count: 1,
+    insights: [{ id: metric, level, title, detail: message, action, metrics: [metric] }],
+  });
+const vehicles = [
+  drifting("veh-x500-01", "X500-Alpha", "alert", "motor_imbalance",
+    "Motor 2 hover share drifted +8.4% over the last 7 flights.", "Inspect motor 2 arm, prop balance, and ESC connectors.",
+    "Motor 2 is working harder than before"),
+  drifting("veh-x500-02", "X500-Bravo", "watch", "battery_ir_mohm",
+    "Pack internal resistance trending up (+18% over 12 flights).", "Monitor cell sag under load.",
+    "Battery pack resistance is rising"),
+  vehicle("veh-x500-03", "X500-Charlie", "ok"),
+  vehicle("veh-x500-04", "X500-Delta", "no_data", { pending_metrics: 2 }),
+];
+const fleetAlerts = vehicles.flatMap((v) => v.alerts.map((a) => ({ ...a, vehicle_id: v.id, vehicle_name: v.name })));
+const fleetOverview = (empty = false) => ({
+  engine_version: 1,
+  summary: empty
+    ? { vehicles: 0, flights: 0, open_alerts: 0, open_watches: 0, pending_metrics: 0 }
+    : { vehicles: vehicles.length, flights: 24, open_alerts: 1, open_watches: 1, pending_metrics: 2 },
+  vehicles: empty ? [] : vehicles,
+  alerts: empty ? [] : fleetAlerts,
+  peer_outliers: [],
+  battery_packs: [],
+});
+
+function fleetDigest(minLevel = "all") {
+  const levels = minLevel === "alert" ? ["alert"] : ["alert", "watch"];
+  const alerts = fleetAlerts.filter((a) => levels.includes(a.level)).slice(0, 10);
+  const badge = fleetAlerts.some((a) => a.level === "alert") ? "ALERT" : "WATCH";
+  return {
+    event: "fleet.digest",
+    badge,
+    summary: fleetOverview().summary,
+    alerts,
+    vehicles_needing_attention: vehicles
+      .filter((v) => levels.includes(v.health.status))
+      .map((v) => ({ id: v.id, name: v.name, status: v.health.status, alert_count: v.alert_count, insights: v.insights })),
+    peer_outliers: [],
+    battery_packs: [],
+    dashboard_url: "https://flightassistant.app/vehicles",
+    markdown: `### [${badge}] FlightAssistant Fleet Drift Digest\n\n4 vehicle(s) · 24 flights · 1 alert(s), 1 watch(es)\n`,
+  };
+}
+
+// A stand-in for the GitHub issues API, for the fleet action's issue sync. GET /__issues shows every issue.
+const seeded = (number, vehicleId, login) => ({
+  number,
+  state: "open",
+  title: `Seeded ${vehicleId}`,
+  body: `<!-- flightassistant-fleet-drift:${vehicleId} -->\nold body`,
+  user: { login },
+  comments: [],
+});
+const issues = [
+  seeded(1, "veh-x500-02", "github-actions[bot]"), // still drifting: update
+  seeded(2, "veh-x500-03", "github-actions[bot]"), // ok again: close
+  seeded(3, "veh-x500-04", "github-actions[bot]"), // no data: keep open
+  seeded(4, "veh-x500-01", "a-stranger"), // copied marker: leave alone
+];
+
+function githubIssues(req, url, body, send) {
+  const match = url.pathname.match(/^\/repos\/[^/]+\/[^/]+\/issues(?:\/(\d+)(\/comments)?)?$/);
+  if (!match) return false;
+  const [, number, comments] = match;
+  const issue = issues.find((i) => i.number === Number(number));
+  if (req.method === "GET" && !number) send(200, issues.filter((i) => i.state === "open").reverse());
+  else if (req.method === "POST" && !number) {
+    const created = { number: issues.length + 1, state: "open", user: { login: "github-actions[bot]" }, comments: [], ...body };
+    issues.push(created);
+    send(201, created);
+  } else if (issue && comments && req.method === "POST") {
+    issue.comments.push(body.body);
+    send(201, {});
+  } else if (issue && !comments && req.method === "PATCH") {
+    const { title = issue.title, body: text = issue.body, state = issue.state } = body;
+    Object.assign(issue, { title, body: text, state });
+    send(200, issue);
+  } else send(404, { message: "Not Found" });
+  return true;
+}
 
 function report(id) {
   const fileName = flights.get(id) || "unknown.ulg";
@@ -76,17 +168,48 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/__uploads") return send(200, { files: [...flights.values()] });
   if (req.method === "GET" && url.pathname === "/__companions") return send(200, { companions });
+  if (req.method === "GET" && url.pathname === "/__webhooks") return send(200, { webhooks });
+  if (req.method === "GET" && url.pathname === "/__issues") return send(200, { issues });
+  const raw = rawBuf.toString("utf8");
+  const body = raw && String(req.headers["content-type"]).includes("application/json") ? JSON.parse(raw) : {};
+  if (githubIssues(req, url, body, send)) return;
   if (req.method === "PUT" && url.pathname.startsWith("/upload/")) {
     res.writeHead(200);
     return res.end();
   }
-  if (req.headers.authorization !== `Bearer ${KEY}`) {
+  const key = String(req.headers.authorization || "").replace(/^Bearer /, "");
+  if (![KEY, EMPTY_FLEET_KEY, NO_FLEET_KEY].includes(key)) {
     return send(401, { error: { code: "unauthorized", message: "Invalid key" } });
   }
-  const raw = rawBuf.toString("utf8");
-  const body = raw && String(req.headers["content-type"]).includes("application/json") ? JSON.parse(raw) : {};
   const flight = (id, status) => ({ id, status, file_name: flights.get(id), filename: flights.get(id), created_at: new Date().toISOString(), links: {} });
 
+  if (req.method === "GET" && url.pathname === "/v1/fleet") {
+    if (key === NO_FLEET_KEY) return send(403, { error: { code: "forbidden", message: "Self-test: no fleet health" } });
+    return send(200, fleetOverview(key === EMPTY_FLEET_KEY));
+  }
+  if (req.method === "GET" && url.pathname === "/v1/fleet/digest") {
+    if (key === EMPTY_FLEET_KEY) {
+      return send(200, { event: "fleet.digest", badge: "HEALTHY", alerts: [], markdown: "### [HEALTHY] FlightAssistant Fleet Drift Digest\n" });
+    }
+    const minLevel = url.searchParams.get("min_level") || "all";
+    return send(200, fleetDigest(minLevel));
+  }
+  if (req.method === "POST" && url.pathname === "/v1/fleet/digest/send") {
+    const digest = fleetDigest(body.min_level || "all");
+    webhooks.push({
+      webhook_url: body.webhook_url,
+      min_level: body.min_level,
+      notify_on: body.notify_on,
+      format: body.format,
+    });
+    return send(200, {
+      sent: true,
+      delivered: true,
+      badge: digest.badge,
+      matched_alerts: digest.alerts.length,
+      reason: "delivered",
+    });
+  }
   if (req.method === "GET" && url.pathname === "/v1/flights") {
     return send(200, {
       flights: [...orderedIds].reverse().map((id) => ({ ...flight(id, "ready") })),

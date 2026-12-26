@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: read # the fleet sync reads this repo's issues once, with an empty fleet, so it changes none
 
 jobs:
   self-test:
@@ -152,6 +153,70 @@ jobs:
           compare-with: tag:main/x500
           comment-on-pr: "false"
 
+      - name: Fleet sub-action (watch digest + webhook + fail-on alert)
+        id: fleet_alert
+        continue-on-error: true
+        uses: ./fleet
+        with:
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          min-level: watch
+          fail-on: alert
+          webhook-url: https://hooks.slack.com/services/T00/B00/XXXX
+          notify-on: watch
+          open-issue: "true"
+          github-api-url: http://127.0.0.1:8787
+
+      - name: Fleet sub-action (report-only passes when fail-on is none)
+        id: fleet_ok
+        uses: ./fleet
+        with:
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          min-level: alert
+          fail-on: none
+          open-issue: "true"
+          github-api-url: http://127.0.0.1:8787
+
+      - name: Fleet issue sync against the real GitHub API (empty fleet, changes nothing)
+        id: fleet_github
+        uses: ./fleet
+        with:
+          api-key: fa_selftest_empty_fleet
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          open-issue: "true"
+
+      - name: Fleet sub-action with a wrong API key fails
+        id: fleet_badkey
+        continue-on-error: true
+        uses: ./fleet
+        with:
+          api-key: fa_wrong_key
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          open-issue: "true"
+          github-api-url: http://127.0.0.1:8787
+
+      - name: Fleet sub-action fails, and syncs nothing, when fleet health cannot be read
+        id: fleet_nofleet
+        continue-on-error: true
+        uses: ./fleet
+        with:
+          api-key: fa_selftest_no_fleet
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          open-issue: "true"
+          github-api-url: http://127.0.0.1:8787
+
+      - name: Verify the fleet issue sync
+        run: node test/verify-issues.mjs
+
+      - name: Unit-test fleet issue planner
+        run: node --test test/sync-issues.test.mjs
+
       - name: Verify uploaded files, companion strip, and V2 outputs
         env:
           PUSH_OUTCOME: ${{ steps.push.outcome }}
@@ -161,21 +226,59 @@ jobs:
           NOTEVAL_REASONS: ${{ steps.v2_noteval.outputs.failure-reasons }}
           COMP_VERDICT: ${{ steps.v2_companion.outputs.verdict }}
           COMP_REPORT: ${{ steps.v2_companion.outputs.report-path }}
+          COMP_EVAL_JSON: ${{ steps.v2_companion.outputs.eval-json-path }}
           EXPIRED_OUTCOME: ${{ steps.expired.outcome }}
           TAGGED_VERDICT: ${{ steps.tagged.outputs.verdict }}
+          FLEET_ALERT_OUTCOME: ${{ steps.fleet_alert.outcome }}
+          FLEET_ALERT_BADGE: ${{ steps.fleet_alert.outputs.badge }}
+          FLEET_ALERT_COUNT: ${{ steps.fleet_alert.outputs.alert-count }}
+          FLEET_ALERT_JSON: ${{ steps.fleet_alert.outputs.digest-json-path }}
+          FLEET_OK_BADGE: ${{ steps.fleet_ok.outputs.badge }}
+          FLEET_OK_COUNT: ${{ steps.fleet_ok.outputs.alert-count }}
+          FLEET_OK_EXIT: ${{ steps.fleet_ok.outputs.exit-code }}
+          FLEET_OK_REPORT: ${{ steps.fleet_ok.outputs.report-path }}
+          FLEET_OK_SYNC: ${{ steps.fleet_ok.outputs.issue-sync }}
+          FLEET_GITHUB_SYNC: ${{ steps.fleet_github.outputs.issue-sync }}
+          FLEET_BADKEY_OUTCOME: ${{ steps.fleet_badkey.outcome }}
+          FLEET_BADKEY_BADGE: ${{ steps.fleet_badkey.outputs.badge }}
+          FLEET_BADKEY_SYNC: ${{ steps.fleet_badkey.outputs.issue-sync }}
+          FLEET_NOFLEET_OUTCOME: ${{ steps.fleet_nofleet.outcome }}
+          FLEET_NOFLEET_EXIT: ${{ steps.fleet_nofleet.outputs.exit-code }}
+          FLEET_NOFLEET_SYNC: ${{ steps.fleet_nofleet.outputs.issue-sync }}
         run: |
           uploads=$(curl -fs http://127.0.0.1:8787/__uploads)
           companions=$(curl -fs http://127.0.0.1:8787/__companions)
+          webhooks=$(curl -fs http://127.0.0.1:8787/__webhooks)
           echo "Uploaded: $uploads"
           echo "Companions: $companions"
+          echo "Webhooks: $webhooks"
           test "$PUSH_OUTCOME" = "failure"
           test "$NOTHING_SKIPPED" = "true"
           test "$IGNORE_VERDICT" = "pass"
           test "$NOTEVAL_OUTCOME" = "failure"
           echo "$NOTEVAL_REASONS" | grep -q "battery_status"
           test "$COMP_VERDICT" = "pass"
+          test -s "$COMP_EVAL_JSON"
+          node -e 'const e=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(e.verdict!=="pass") process.exit(1);' "$COMP_EVAL_JSON"
           test "$EXPIRED_OUTCOME" = "failure"
           test "$TAGGED_VERDICT" = "pass"
+          test "$FLEET_ALERT_OUTCOME" = "failure"
+          test "$FLEET_ALERT_BADGE" = "ALERT"
+          test "$FLEET_ALERT_COUNT" = "2"
+          test -s "$FLEET_ALERT_JSON"
+          test "$FLEET_OK_BADGE" = "ALERT"
+          test "$FLEET_OK_COUNT" = "1"
+          test "$FLEET_OK_EXIT" = "0"
+          grep -q "Fleet Drift Digest" "$FLEET_OK_REPORT"
+          test "$FLEET_OK_SYNC" = "ok"
+          test "$FLEET_GITHUB_SYNC" = "ok"
+          test "$FLEET_BADKEY_OUTCOME" = "failure"
+          test "$FLEET_BADKEY_BADGE" = "ERROR"
+          test -z "$FLEET_BADKEY_SYNC"
+          test "$FLEET_NOFLEET_OUTCOME" = "failure"
+          test "$FLEET_NOFLEET_EXIT" = "1"
+          test -z "$FLEET_NOFLEET_SYNC"
+          echo "$webhooks" | grep -q "hooks.slack.com"
           grep -q '"main/x500"' baselines.json
           grep -q "FlightAssistant flight comparison" "$COMP_REPORT"
           raw_size=$(wc -c < flight-logs/companion.mcap)
