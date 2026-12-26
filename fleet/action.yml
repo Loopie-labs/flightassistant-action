@@ -9,7 +9,7 @@ inputs:
     description: "FlightAssistant Team API key. Store it as a repository secret, e.g. secrets.FLIGHTASSISTANT_API_KEY."
     required: true
   min-level:
-    description: "Minimum alert level to include in the digest: all | watch | alert."
+    description: "Minimum alert level to include in the digest: all | watch | alert. With open-issue, alert opens issues only for vehicles in alert."
     required: false
     default: "watch"
   fail-on:
@@ -69,6 +69,9 @@ outputs:
   report-path:
     description: "Path to the Markdown fleet digest report."
     value: ${{ steps.fa.outputs.report_path }}
+  issue-sync:
+    description: "With open-issue: ok when the issues were synced, failed when they could not be. Empty when no sync ran."
+    value: ${{ steps.sync.outputs.issue_sync }}
 
 runs:
   using: "composite"
@@ -96,6 +99,7 @@ runs:
       run: bash "${GITHUB_ACTION_PATH}/fleet.sh"
 
     - name: Sync GitHub issues for fleet drift
+      id: sync
       if: inputs.open-issue == 'true' && steps.fa.outputs.fleet_json_path != ''
       uses: actions/github-script@v7
       env:

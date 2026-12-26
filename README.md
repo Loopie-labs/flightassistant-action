@@ -102,6 +102,9 @@ With `open-issue: "true"`:
 - An issue closes only when its vehicle reports `ok` and all its flights have health metrics. It stays open while the
   vehicle is `learning` or has no data. A logged maintenance event or a tuning or firmware change can clear an alert.
 - Only issues opened by `github-actions[bot]` are updated or closed.
+- If you close an issue while its vehicle is still drifting, the next run opens a new one.
+- A sync that fails, for example without `issues: write`, warns and does not fail the job. Check `issue-sync`.
+- Do not run two syncs at once, or a vehicle can get two issues. The example workflow sets `concurrency`.
 - Issues show vehicle names and drift messages. In a public repository, anyone can read them.
 
 | Fleet Input / Output | Default | Description |
@@ -112,7 +115,9 @@ With `open-issue: "true"`:
 | `webhook-url` / `webhook-secret` | `""` | Optional Slack, Discord, or JSON incoming webhook URL and HMAC secret. |
 | `notify-on` | `watch` | When to deliver the webhook: `always`, `watch`, or `alert`. |
 | `open-issue` / `issue-labels` | `false` / `fleet-drift` | Open/update one issue per drifting vehicle and close it when the vehicle is `ok` (needs `issues: write`). |
-| Outputs | — | `exit-code`, `badge` (`HEALTHY`/`WATCH`/`ALERT`), `alert-count`, `digest-json-path`, `report-path`. |
+| `api-url` | `""` | Optional FlightAssistant API base URL (for self-hosted deployments). |
+| `cli-version` | `^1.4.0` | Version range of `@flightassistant/cli` run via `npx`. |
+| Outputs | — | `exit-code`, `badge` (`HEALTHY`/`WATCH`/`ALERT`), `alert-count`, `digest-json-path`, `report-path`, `issue-sync` (`ok`/`failed`). |
 
 ## Inputs
 

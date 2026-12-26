@@ -5,6 +5,8 @@ import http from "node:http";
 
 const PORT = Number(process.env.MOCK_PORT || 8787);
 const KEY = process.env.MOCK_API_KEY || "fa_selftest_key";
+const EMPTY_FLEET_KEY = "fa_selftest_empty_fleet"; // an account without vehicles
+const NO_FLEET_KEY = "fa_selftest_no_fleet"; // the digest works, GET /v1/fleet fails
 const flights = new Map(); // id -> file name
 const companions = []; // [{ id, bytes }]
 const webhooks = []; // [{ webhook_url, min_level, notify_on, format }]
@@ -34,11 +36,13 @@ const vehicles = [
   vehicle("veh-x500-04", "X500-Delta", "no_data", { pending_metrics: 2 }),
 ];
 const fleetAlerts = vehicles.flatMap((v) => v.alerts.map((a) => ({ ...a, vehicle_id: v.id, vehicle_name: v.name })));
-const fleetOverview = () => ({
+const fleetOverview = (empty = false) => ({
   engine_version: 1,
-  summary: { vehicles: vehicles.length, flights: 24, open_alerts: 1, open_watches: 1, pending_metrics: 2 },
-  vehicles,
-  alerts: fleetAlerts,
+  summary: empty
+    ? { vehicles: 0, flights: 0, open_alerts: 0, open_watches: 0, pending_metrics: 0 }
+    : { vehicles: vehicles.length, flights: 24, open_alerts: 1, open_watches: 1, pending_metrics: 2 },
+  vehicles: empty ? [] : vehicles,
+  alerts: empty ? [] : fleetAlerts,
   peer_outliers: [],
   battery_packs: [],
 });
@@ -173,13 +177,20 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200);
     return res.end();
   }
-  if (req.headers.authorization !== `Bearer ${KEY}`) {
+  const key = String(req.headers.authorization || "").replace(/^Bearer /, "");
+  if (![KEY, EMPTY_FLEET_KEY, NO_FLEET_KEY].includes(key)) {
     return send(401, { error: { code: "unauthorized", message: "Invalid key" } });
   }
   const flight = (id, status) => ({ id, status, file_name: flights.get(id), filename: flights.get(id), created_at: new Date().toISOString(), links: {} });
 
-  if (req.method === "GET" && url.pathname === "/v1/fleet") return send(200, fleetOverview());
+  if (req.method === "GET" && url.pathname === "/v1/fleet") {
+    if (key === NO_FLEET_KEY) return send(403, { error: { code: "forbidden", message: "Self-test: no fleet health" } });
+    return send(200, fleetOverview(key === EMPTY_FLEET_KEY));
+  }
   if (req.method === "GET" && url.pathname === "/v1/fleet/digest") {
+    if (key === EMPTY_FLEET_KEY) {
+      return send(200, { event: "fleet.digest", badge: "HEALTHY", alerts: [], markdown: "### [HEALTHY] FlightAssistant Fleet Drift Digest\n" });
+    }
     const minLevel = url.searchParams.get("min_level") || "all";
     return send(200, fleetDigest(minLevel));
   }

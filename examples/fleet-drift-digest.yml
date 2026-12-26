@@ -21,6 +21,10 @@ permissions:
   contents: read
   issues: write   # only needed if open-issue is true
 
+# Two syncs at once could open two issues for one vehicle.
+concurrency:
+  group: fleet-drift-digest
+
 jobs:
   fleet-digest:
     runs-on: ubuntu-latest

@@ -118,7 +118,8 @@ test("syncFleetIssues calls GitHub, and changes nothing when it cannot read the 
     },
   };
   const warnings = [];
-  const core = { info: () => {}, warning: (m) => warnings.push(m) };
+  const outputs = [];
+  const core = { info: () => {}, warning: (m) => warnings.push(m), setOutput: (name, value) => outputs.push(`${name}=${value}`) };
   const context = { repo: { owner: "Loopie-labs", repo: "demo" } };
   const run = (file) => syncFleetIssues({ github, context, core, fleetPath: file, digestPath, labelsCsv: "fleet-drift, ops" });
 
@@ -133,6 +134,11 @@ test("syncFleetIssues calls GitHub, and changes nothing when it cannot read the 
   await run(write("digest-only.json", JSON.stringify({ badge: "HEALTHY", alerts: [] })));
   assert.equal(calls.length, 4);
   assert.equal(warnings.length, 2);
+
+  github.rest.issues.create = async () => { throw new Error("Resource not accessible by integration"); };
+  await run(fleetPath);
+  assert.match(warnings[2], /issues: write/);
+  assert.deepEqual(outputs, ["issue_sync=ok", "issue_sync=failed", "issue_sync=failed", "issue_sync=failed"]);
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

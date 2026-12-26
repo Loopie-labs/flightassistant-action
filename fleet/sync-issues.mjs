@@ -127,18 +127,21 @@ function readJson(path) {
   return JSON.parse(fs.readFileSync(path, "utf8"));
 }
 
+// Sets the step output issue_sync to `ok` or `failed`. A failure only warns, so the fleet check keeps its own result.
 export async function syncFleetIssues({ github, context, core, fleetPath, digestPath, labelsCsv, minLevel }) {
-  if (!fleetPath || !fs.existsSync(fleetPath)) return;
+  const failed = (message) => {
+    core.setOutput("issue_sync", "failed");
+    core.warning(message);
+  };
+  if (!fleetPath || !fs.existsSync(fleetPath)) return failed("Skipping fleet issue sync: no fleet health file.");
   let fleet;
   try {
     fleet = readJson(fleetPath);
   } catch (err) {
-    core.warning(`Skipping fleet issue sync: invalid fleet health JSON (${err?.message || err}).`);
-    return;
+    return failed(`Skipping fleet issue sync: invalid fleet health JSON (${err?.message || err}).`);
   }
   if (!Array.isArray(fleet?.vehicles)) {
-    core.warning("Skipping fleet issue sync: the fleet health JSON has no vehicle list.");
-    return;
+    return failed("Skipping fleet issue sync: the fleet health JSON has no vehicle list.");
   }
   let dashboardUrl = "";
   try {
@@ -198,7 +201,8 @@ export async function syncFleetIssues({ github, context, core, fleetPath, digest
       });
       core.info(`Closed resolved fleet drift issue #${item.issue_number}`);
     }
+    core.setOutput("issue_sync", "ok");
   } catch (err) {
-    core.warning(`Could not sync fleet drift issues (ensure 'issues: write' permission): ${err?.message || err}`);
+    failed(`Could not sync fleet drift issues (ensure 'issues: write' permission): ${err?.message || err}`);
   }
 }
