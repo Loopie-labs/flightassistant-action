@@ -81,7 +81,7 @@ A waiver stops applying after its `expires` date, and the report says so:
 
 ### Scheduled Fleet Drift Monitor (`Loopie-labs/flightassistant-action/fleet@v2`)
 
-Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle drift (Team plan), send Slack/Discord digests, and optionally open/update one deduplicated GitHub issue per vehicle (auto-closing when resolved):
+Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle drift (Team plan), send Slack/Discord digests, and optionally open/update one GitHub issue per drifting vehicle:
 
 ```yaml
 - uses: Loopie-labs/flightassistant-action/fleet@v2
@@ -96,6 +96,14 @@ Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle dr
 
 See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a complete scheduled workflow.
 
+With `open-issue: "true"`:
+
+- `min-level: alert` opens issues only for vehicles in alert. An issue already open stays up to date at watch.
+- An issue closes only when its vehicle reports `ok` and all its flights have health metrics. It stays open while the
+  vehicle is `learning` or has no data. A logged maintenance event or a tuning or firmware change can clear an alert.
+- Only issues opened by `github-actions[bot]` are updated or closed.
+- Issues show vehicle names and drift messages. In a public repository, anyone can read them.
+
 | Fleet Input / Output | Default | Description |
 | --- | --- | --- |
 | `api-key` *(required)* | — | FlightAssistant Team API key (`secrets.FLIGHTASSISTANT_API_KEY`). |
@@ -103,7 +111,7 @@ See [`examples/fleet-drift-digest.yml`](./examples/fleet-drift-digest.yml) for a
 | `fail-on` | `none` | Fail the job when fleet health reaches `watch` or `alert`. |
 | `webhook-url` / `webhook-secret` | `""` | Optional Slack, Discord, or JSON incoming webhook URL and HMAC secret. |
 | `notify-on` | `watch` | When to deliver the webhook: `always`, `watch`, or `alert`. |
-| `open-issue` / `issue-labels` | `false` / `fleet-drift` | Open/update one deduplicated issue per vehicle and auto-close when resolved (needs `issues: write`). |
+| `open-issue` / `issue-labels` | `false` / `fleet-drift` | Open/update one issue per drifting vehicle and close it when the vehicle is `ok` (needs `issues: write`). |
 | Outputs | — | `exit-code`, `badge` (`HEALTHY`/`WATCH`/`ALERT`), `alert-count`, `digest-json-path`, `report-path`. |
 
 ## Inputs

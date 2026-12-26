@@ -164,7 +164,8 @@ jobs:
           fail-on: alert
           webhook-url: https://hooks.slack.com/services/T00/B00/XXXX
           notify-on: watch
-          open-issue: "false"
+          open-issue: "true"
+          github-api-url: http://127.0.0.1:8787
 
       - name: Fleet sub-action (report-only passes when fail-on is none)
         id: fleet_ok
@@ -175,7 +176,11 @@ jobs:
           cli-path: _clients/cli/dist/cli.js
           min-level: alert
           fail-on: none
-          open-issue: "false"
+          open-issue: "true"
+          github-api-url: http://127.0.0.1:8787
+
+      - name: Verify the fleet issue sync
+        run: node test/verify-issues.mjs
 
       - name: Unit-test fleet issue planner
         run: node --test test/sync-issues.test.mjs
@@ -198,6 +203,8 @@ jobs:
           FLEET_ALERT_JSON: ${{ steps.fleet_alert.outputs.digest-json-path }}
           FLEET_OK_BADGE: ${{ steps.fleet_ok.outputs.badge }}
           FLEET_OK_COUNT: ${{ steps.fleet_ok.outputs.alert-count }}
+          FLEET_OK_EXIT: ${{ steps.fleet_ok.outputs.exit-code }}
+          FLEET_OK_REPORT: ${{ steps.fleet_ok.outputs.report-path }}
         run: |
           uploads=$(curl -fs http://127.0.0.1:8787/__uploads)
           companions=$(curl -fs http://127.0.0.1:8787/__companions)
@@ -221,6 +228,8 @@ jobs:
           test -s "$FLEET_ALERT_JSON"
           test "$FLEET_OK_BADGE" = "ALERT"
           test "$FLEET_OK_COUNT" = "1"
+          test "$FLEET_OK_EXIT" = "0"
+          grep -q "Fleet Drift Digest" "$FLEET_OK_REPORT"
           echo "$webhooks" | grep -q "hooks.slack.com"
           grep -q '"main/x500"' baselines.json
           grep -q "FlightAssistant flight comparison" "$COMP_REPORT"

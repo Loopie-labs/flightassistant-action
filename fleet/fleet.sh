@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Runs `fa fleet` for the fleet drift monitor action. Inputs arrive as FA_* environment variables.
-# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 threshold breached), badge, alert_count, digest_json_path, report_path.
+# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 threshold breached), badge, alert_count, digest_json_path, report_path,
+# and fleet_json_path (every vehicle's health, only when FA_OPEN_ISSUE is true).
 set -uo pipefail
 
 RUN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/flightassistant-fleet-XXXXXX")"
 DIGEST_JSON="${RUN_DIR}/digest.json"
 REPORT="${RUN_DIR}/report.md"
+FLEET_JSON="${RUN_DIR}/fleet.json"
 CLI_ERR="${RUN_DIR}/cli.err"
 output() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 
@@ -89,6 +91,18 @@ else
   output badge "ERROR"
   output alert_count "0"
   finish "${CODE}"
+fi
+
+# The issue sync needs every vehicle's status. The digest above is filtered by min-level.
+if [[ "${FA_OPEN_ISSUE:-false}" == "true" ]]; then
+  run_cli fleet --format json -o "${FLEET_JSON}" --no-color
+  FLEET_CODE=$?
+  if [[ ${FLEET_CODE} -eq 0 && -s "${FLEET_JSON}" ]]; then
+    output fleet_json_path "${FLEET_JSON}"
+  else
+    echo "::warning::Could not read fleet health (exit ${FLEET_CODE}), so no issues were changed."
+    if [[ ${CODE} -eq 0 ]]; then CODE=1; fi
+  fi
 fi
 
 if [[ -n "${FA_WEBHOOK_URL:-}" ]]; then

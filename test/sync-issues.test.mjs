@@ -5,94 +5,109 @@ import path from "node:path";
 import test from "node:test";
 import { issueMarker, planIssueOps, syncFleetIssues } from "../fleet/sync-issues.mjs";
 
-const sampleDigest = {
-  badge: "ALERT",
-  dashboard_url: "https://flightassistant.app/vehicles",
-  alerts: [
-    {
-      vehicle_id: "veh-x500-01",
-      vehicle_name: "X500-Alpha",
-      level: "alert",
-      message: "Motor 2 hover share drifted +8.4%.",
-      action: "Inspect motor 2 arm.",
-    },
-    {
-      vehicle_id: "veh-x500-02",
-      vehicle_name: "X500-Bravo",
-      level: "watch",
-      message: "Pack resistance trending up.",
-    },
-  ],
-  vehicles_needing_attention: [],
+// Shaped like GET /v1/fleet.
+const vehicle = (id, status, extra = {}) => ({
+  id, name: id.toUpperCase(), health: { status }, alerts: [], alert_count: 0, insights: [], pending_metrics: 0, ...extra,
+});
+const alert = (level, message) => ({ level, message, action: "Inspect it." });
+const insight = {
+  id: "vibration", level: "watch", title: "Vibration increased", detail: "Look for something loose.",
+  action: "Check mounts.", metrics: [],
 };
+const bot = (number, id, extra = {}) => ({
+  number, title: "old", body: `${issueMarker(id)}\nold`, user: { login: "github-actions[bot]" }, ...extra,
+});
 
-test("creates one issue per vehicle when none exist", () => {
-  const ops = planIssueOps(sampleDigest, [], { labels: ["fleet-drift"] });
-  assert.equal(ops.create.length, 2);
-  assert.equal(ops.update.length, 0);
-  assert.equal(ops.close.length, 0);
-  assert.match(ops.create[0].title, /ALERT.*X500-Alpha/);
-  assert.ok(ops.create[0].body.includes(issueMarker("veh-x500-01")));
+test("opens one issue per drifting vehicle and none for the others", () => {
+  const fleet = {
+    vehicles: [
+      vehicle("a", "alert", { alerts: [alert("alert", "Motor 1 saturates."), alert("watch", "Vibration creeping up.")], alert_count: 2 }),
+      vehicle("b", "watch", { alerts: [alert("watch", "Pack resistance up.")], alert_count: 1 }),
+      vehicle("c", "ok"),
+      vehicle("d", "learning"),
+      vehicle("e", "no_data"),
+    ],
+  };
+  const ops = planIssueOps(fleet, [], { labels: ["fleet-drift"], dashboardUrl: "https://flightassistant.app/vehicles" });
+  assert.deepEqual(ops.create.map((c) => c.title), [
+    "[FlightAssistant] Fleet drift (ALERT): A",
+    "[FlightAssistant] Fleet drift (WATCH): B",
+  ]);
+  assert.ok(ops.create[0].body.includes(issueMarker("a")));
+  assert.match(ops.create[0].body, /\[ALERT\]\*\* Motor 1 saturates\. — _Next:_ Inspect it\./);
+  assert.match(ops.create[0].body, /Vibration creeping up\./);
+  assert.match(ops.create[0].body, /flightassistant\.app\/vehicles/);
   assert.deepEqual(ops.create[0].labels, ["fleet-drift"]);
 });
 
-test("merges multiple alerts for the same vehicle into one issue at highest severity", () => {
-  const multi = {
-    badge: "ALERT",
-    alerts: [
-      { vehicle_id: "veh-1", vehicle_name: "Quad-1", level: "watch", message: "Vibration creeping up." },
-      { vehicle_id: "veh-1", vehicle_name: "Quad-1", level: "alert", message: "Motor 1 saturation > 15%." },
-    ],
+test("writes insights as text, and says how many alerts were left out", () => {
+  const fleet = {
+    vehicles: [vehicle("a", "alert", { alerts: [alert("alert", "One.")], alert_count: 7, insights: [insight] })],
   };
-  const ops = planIssueOps(multi, []);
-  assert.equal(ops.create.length, 1);
-  assert.match(ops.create[0].title, /\(ALERT\): Quad-1$/);
-  assert.ok(ops.create[0].body.includes("Vibration creeping up."));
-  assert.ok(ops.create[0].body.includes("Motor 1 saturation > 15%."));
+  const { body } = planIssueOps(fleet, []).create[0];
+  assert.ok(!body.includes("[object Object]"));
+  assert.match(body, /\*\*Vibration increased\*\* — Look for something loose\. _Next:_ Check mounts\./);
+  assert.match(body, /and 6 more on the dashboard/);
 });
 
-test("renders vehicle insights when vehicles_needing_attention has no individual alerts", () => {
-  const digest = {
-    badge: "WATCH",
-    alerts: [],
-    vehicles_needing_attention: [
-      { id: "veh-9", name: "VTOL-9", status: "watch", insights: ["Hover thrust and power up together."] },
-    ],
-  };
-  const ops = planIssueOps(digest, []);
-  assert.equal(ops.create.length, 1);
-  assert.ok(ops.create[0].body.includes("Hover thrust and power up together."));
+test("min-level alert opens no watch issue, and does not close one that is already open", () => {
+  const fleet = { vehicles: [vehicle("a", "watch"), vehicle("b", "watch"), vehicle("c", "alert")] };
+  const ops = planIssueOps(fleet, [bot(1, "a")], { minLevel: "alert" });
+  assert.deepEqual(ops.create.map((c) => c.title), ["[FlightAssistant] Fleet drift (ALERT): C"]);
+  assert.deepEqual(ops.update.map((u) => u.issue_number), [1]);
+  assert.equal(ops.close.length, 0);
 });
 
-test("updates changed issues, skips unchanged ones, ignores PRs, and closes resolved ones", () => {
-  const initial = planIssueOps(sampleDigest, [], { labels: ["fleet-drift"] });
-  const existing = [
-    { number: 10, title: initial.create[0].title, body: initial.create[0].body },
-    { number: 11, title: "[FlightAssistant] Fleet drift (WATCH): X500-Bravo", body: `${issueMarker("veh-x500-02")}\nold body` },
-    { number: 12, title: "[FlightAssistant] Fleet drift (WATCH): X500-Charlie", body: `${issueMarker("veh-x500-03")}\nresolved` },
-    { number: 13, title: "Unrelated issue", body: "No marker here" },
-    { number: 14, title: "PR mentioning marker", body: `${issueMarker("veh-x500-04")}`, pull_request: {} },
+test("closes only a vehicle that is ok with every flight computed", () => {
+  const fleet = {
+    vehicles: [
+      vehicle("ok", "ok"),
+      vehicle("pending", "ok", { pending_metrics: 3 }),
+      vehicle("unsaid", "ok", { pending_metrics: undefined }),
+      vehicle("learning", "learning"),
+      vehicle("nodata", "no_data"),
+    ],
+  };
+  const open = ["ok", "pending", "unsaid", "learning", "nodata", "gone"].map((id, i) => bot(i + 1, id));
+  const ops = planIssueOps(fleet, open);
+  assert.deepEqual(ops.close.map((c) => c.issue_number), [1]);
+  assert.deepEqual(ops.kept.map((k) => k.issue_number), [2, 3, 4, 5, 6]);
+  assert.equal(ops.create.length + ops.update.length, 0);
+});
+
+test("touches only issues the workflow bot opened", () => {
+  const fleet = { vehicles: [vehicle("a", "alert"), vehicle("b", "ok")] };
+  const others = [
+    bot(9, "a", { user: { login: "a-stranger" } }),
+    bot(8, "b", { user: { login: "a-stranger" } }),
+    bot(7, "a", { pull_request: {} }),
+    bot(6, "b", { user: undefined }),
   ];
-
-  const ops = planIssueOps(sampleDigest, existing, { labels: ["fleet-drift"] });
-  assert.equal(ops.create.length, 0);
-  assert.equal(ops.update.length, 1);
-  assert.equal(ops.update[0].issue_number, 11);
-  assert.equal(ops.close.length, 1);
-  assert.equal(ops.close[0].issue_number, 12);
+  const ops = planIssueOps(fleet, others);
+  assert.equal(ops.create.length, 1);
+  assert.equal(ops.update.length + ops.close.length, 0);
 });
 
-test("syncFleetIssues executes create, update, and close calls and guards malformed digests", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fa-sync-test-"));
-  const digestPath = path.join(tmpDir, "digest.json");
-  fs.writeFileSync(digestPath, JSON.stringify(sampleDigest), "utf8");
+test("leaves an unchanged issue alone", () => {
+  const fleet = { vehicles: [vehicle("a", "alert", { insights: [insight] })] };
+  const [made] = planIssueOps(fleet, []).create;
+  const ops = planIssueOps(fleet, [bot(1, "a", { title: made.title, body: made.body.replace(/\n/g, "\r\n") })]);
+  assert.equal(ops.create.length + ops.update.length + ops.close.length, 0);
+});
+
+test("syncFleetIssues calls GitHub, and changes nothing when it cannot read the fleet", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fa-sync-test-"));
+  const write = (name, text) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, text, "utf8");
+    return file;
+  };
+  const fleetPath = write("fleet.json", JSON.stringify({ vehicles: [vehicle("a", "alert"), vehicle("b", "watch"), vehicle("c", "ok")] }));
+  const digestPath = write("digest.json", JSON.stringify({ dashboard_url: "https://example.test/vehicles" }));
 
   const calls = [];
   const github = {
-    paginate: async () => [
-      { number: 21, title: "Old", body: `${issueMarker("veh-x500-02")}\nstale` },
-      { number: 22, title: "Resolved", body: `${issueMarker("veh-x500-99")}\nold` },
-    ],
+    paginate: async () => [bot(21, "b"), bot(22, "c")],
     rest: {
       issues: {
         listForRepo: () => {},
@@ -105,20 +120,19 @@ test("syncFleetIssues executes create, update, and close calls and guards malfor
   const warnings = [];
   const core = { info: () => {}, warning: (m) => warnings.push(m) };
   const context = { repo: { owner: "Loopie-labs", repo: "demo" } };
+  const run = (file) => syncFleetIssues({ github, context, core, fleetPath: file, digestPath, labelsCsv: "fleet-drift, ops" });
 
-  await syncFleetIssues({ github, context, core, digestPath, labelsCsv: "fleet-drift, ops" });
+  await run(fleetPath);
   assert.equal(warnings.length, 0);
   assert.deepEqual(calls.map((c) => c[0]), ["create", "update", "comment", "update"]);
   assert.deepEqual(calls[0][1].labels, ["fleet-drift", "ops"]);
+  assert.match(calls[0][1].body, /example\.test/);
   assert.equal(calls[3][1].state, "closed");
 
-  // Malformed digest must warn and NEVER close existing issues
-  const badPath = path.join(tmpDir, "bad.json");
-  fs.writeFileSync(badPath, "{not-json", "utf8");
-  const prevLen = calls.length;
-  await syncFleetIssues({ github, context, core, digestPath: badPath, labelsCsv: "" });
-  assert.equal(calls.length, prevLen);
-  assert.equal(warnings.length, 1);
+  await run(write("bad.json", "{not-json"));
+  await run(write("digest-only.json", JSON.stringify({ badge: "HEALTHY", alerts: [] })));
+  assert.equal(calls.length, 4);
+  assert.equal(warnings.length, 2);
 
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true });
 });

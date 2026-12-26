@@ -2,6 +2,8 @@ import fs from "node:fs";
 
 const MARKER_PREFIX = "<!-- flightassistant-fleet-drift:";
 const MARKER_SUFFIX = " -->";
+// The sync step runs with the workflow's GITHUB_TOKEN. Anyone can put the marker in an issue, so only these are ours.
+const BOT_LOGIN = "github-actions[bot]";
 
 export function sanitizeKey(raw) {
   return String(raw || "fleet")
@@ -23,133 +25,126 @@ export function extractMarkerKey(body) {
   return body.slice(start + MARKER_PREFIX.length, end).trim() || null;
 }
 
-function levelRank(level) {
-  const norm = String(level || "").toLowerCase();
-  if (norm === "alert") return 2;
-  if (norm === "watch") return 1;
-  return 0;
+const LEVEL_RANK = { watch: 1, alert: 2 };
+
+function oneLine(value) {
+  return String(value ?? "").replace(/[\r\n]+/g, " ").trim();
+}
+
+function issueBody(key, name, level, vehicle, dashboardUrl) {
+  const lines = [issueMarker(key), `## Fleet drift detected on \`${name}\` (${level.toUpperCase()})`, ""];
+
+  const alerts = Array.isArray(vehicle.alerts) ? vehicle.alerts : [];
+  if (alerts.length > 0) {
+    lines.push("### Active alerts");
+    for (const a of alerts) {
+      const msg = oneLine(a.message || a.label || a.metric || "Drift detected");
+      const next = a.action ? ` — _Next:_ ${oneLine(a.action)}` : "";
+      lines.push(`- **[${oneLine(a.level || "watch").toUpperCase()}]** ${msg}${next}`);
+    }
+    // The API sends only the worst few alerts of each vehicle.
+    const more = Number(vehicle.alert_count || 0) - alerts.length;
+    if (more > 0) lines.push(`- …and ${more} more on the dashboard.`);
+    lines.push("");
+  }
+
+  const insights = (Array.isArray(vehicle.insights) ? vehicle.insights : []).filter((i) => i?.title);
+  if (insights.length > 0) {
+    lines.push("### Insights");
+    for (const i of insights) {
+      const detail = i.detail ? ` — ${oneLine(i.detail)}` : "";
+      const next = i.action ? ` _Next:_ ${oneLine(i.action)}` : "";
+      lines.push(`- **${oneLine(i.title)}**${detail}${next}`);
+    }
+    lines.push("");
+  }
+
+  if (dashboardUrl) lines.push(`View full vehicle trends in [FlightAssistant](${dashboardUrl}).`);
+  return lines.join("\n").trimEnd() + "\n";
 }
 
 /**
- * Pure planner: given a FleetDigest JSON object and a list of existing open GitHub issues,
- * returns { create, update, close } operations keyed by vehicle id.
+ * Pure planner. `fleet` is the fleet health of every vehicle (`fa fleet --format json`), not the digest:
+ * the digest is filtered by min-level and cannot tell a healthy vehicle from one without data.
+ * An issue is closed only when its vehicle is `ok` and none of its flights still lacks health metrics.
  */
-export function planIssueOps(digest, existingIssues, { labels = [] } = {}) {
-  const byVehicle = new Map();
-
-  for (const a of Array.isArray(digest?.alerts) ? digest.alerts : []) {
-    const rawId = a.vehicle_id || a.vehicle_name || "fleet";
-    const key = sanitizeKey(rawId);
-    const entry = byVehicle.get(key) || {
-      key,
-      name: String(a.vehicle_name || a.vehicle_id || "Fleet"),
-      level: "watch",
-      alerts: [],
-      insights: [],
-    };
-    if (levelRank(a.level) > levelRank(entry.level)) {
-      entry.level = String(a.level).toLowerCase();
-    }
-    entry.alerts.push(a);
-    byVehicle.set(key, entry);
-  }
-
-  for (const v of Array.isArray(digest?.vehicles_needing_attention) ? digest.vehicles_needing_attention : []) {
-    const rawId = v.id || v.name;
-    if (!rawId) continue;
-    const key = sanitizeKey(rawId);
-    const insights = Array.isArray(v.insights) ? v.insights.map(String).filter(Boolean) : [];
-    const existing = byVehicle.get(key);
-    if (!existing) {
-      byVehicle.set(key, {
-        key,
-        name: String(v.name || v.id),
-        level: String(v.status || "watch").toLowerCase(),
-        alerts: [],
-        insights,
-      });
-    } else if (existing.insights.length === 0 && insights.length > 0) {
-      existing.insights = insights;
-    }
-  }
-
+export function planIssueOps(fleet, existingIssues, { labels = [], minLevel = "watch", dashboardUrl = "" } = {}) {
   const existingByKey = new Map();
   for (const issue of Array.isArray(existingIssues) ? existingIssues : []) {
-    if (issue.pull_request) continue;
+    if (issue.pull_request || issue.user?.login !== BOT_LOGIN) continue;
     const key = extractMarkerKey(issue.body);
-    if (key && !existingByKey.has(key)) {
-      existingByKey.set(key, issue);
-    }
+    if (key && !existingByKey.has(key)) existingByKey.set(key, issue);
   }
 
   const create = [];
   const update = [];
   const close = [];
-  const dashboardUrl = typeof digest?.dashboard_url === "string" ? digest.dashboard_url : "";
+  const kept = [];
+  const createRank = minLevel === "alert" ? LEVEL_RANK.alert : LEVEL_RANK.watch;
+  const seen = new Set();
 
-  for (const entry of byVehicle.values()) {
-    const levelUpper = entry.level.toUpperCase();
-    const title = `[FlightAssistant] Fleet drift (${levelUpper}): ${entry.name}`;
-    const lines = [
-      issueMarker(entry.key),
-      `## Fleet drift detected on \`${entry.name}\` (${levelUpper})`,
-      "",
-    ];
-    if (entry.alerts.length > 0) {
-      lines.push("### Active alerts");
-      for (const a of entry.alerts) {
-        const lvl = String(a.level || "watch").toUpperCase();
-        const msg = String(a.message || a.label || a.metric || "Drift detected");
-        const next = a.action ? ` — _Next:_ ${a.action}` : "";
-        lines.push(`- **[${lvl}]** ${msg}${next}`);
-      }
-      lines.push("");
-    } else if (entry.insights.length > 0) {
-      lines.push("### Insights");
-      for (const insight of entry.insights) {
-        lines.push(`- ${insight}`);
-      }
-      lines.push("");
-    }
-    if (dashboardUrl) {
-      lines.push(`View full vehicle trends in [FlightAssistant](${dashboardUrl}).`);
-    }
-    const body = lines.join("\n").trimEnd() + "\n";
+  for (const vehicle of Array.isArray(fleet?.vehicles) ? fleet.vehicles : []) {
+    if (!vehicle?.id) continue;
+    const key = sanitizeKey(vehicle.id);
+    seen.add(key);
+    const status = String(vehicle.health?.status || "no_data").toLowerCase();
+    const existing = existingByKey.get(key);
 
-    const existing = existingByKey.get(entry.key);
-    if (existing) {
-      if (existing.title !== title || (existing.body || "").trim() !== body.trim()) {
-        update.push({ issue_number: existing.number, title, body });
+    if (LEVEL_RANK[status]) {
+      const name = oneLine(vehicle.name || vehicle.id).replace(/`/g, "'");
+      const title = `[FlightAssistant] Fleet drift (${status.toUpperCase()}): ${name}`;
+      const body = issueBody(key, name, status, vehicle, dashboardUrl);
+      if (existing) {
+        if (existing.title !== title || (existing.body || "").replace(/\r\n/g, "\n").trim() !== body.trim()) {
+          update.push({ issue_number: existing.number, title, body });
+        }
+      } else if (LEVEL_RANK[status] >= createRank) {
+        create.push({ title, body, labels });
       }
-    } else {
-      create.push({ title, body, labels });
+    } else if (existing) {
+      if (status === "ok" && vehicle.pending_metrics === 0) {
+        close.push({
+          issue_number: existing.number,
+          comment:
+            "FlightAssistant now reports no drift on this vehicle (status: **ok**). A logged maintenance event or a " +
+            "tuning or firmware change restarts the baseline, and can also clear an alert. Closing automatically.",
+        });
+      } else {
+        const reason = status === "ok" ? "some flights have no health metrics yet" : `status is ${status}`;
+        kept.push({ issue_number: existing.number, reason });
+      }
     }
   }
 
-  for (const [key, issue] of existingByKey.entries()) {
-    if (!byVehicle.has(key)) {
-      close.push({
-        issue_number: issue.number,
-        comment: `All fleet drift alerts for this vehicle are resolved (fleet status: **${digest?.badge || "HEALTHY"}**). Closing automatically.`,
-      });
-    }
+  for (const [key, issue] of existingByKey) {
+    if (!seen.has(key)) kept.push({ issue_number: issue.number, reason: "its vehicle is not in this fleet" });
   }
 
-  return { create, update, close };
+  return { create, update, close, kept };
 }
 
-export async function syncFleetIssues({ github, context, core, digestPath, labelsCsv }) {
-  if (!digestPath || !fs.existsSync(digestPath)) return;
-  let digest;
+function readJson(path) {
+  return JSON.parse(fs.readFileSync(path, "utf8"));
+}
+
+export async function syncFleetIssues({ github, context, core, fleetPath, digestPath, labelsCsv, minLevel }) {
+  if (!fleetPath || !fs.existsSync(fleetPath)) return;
+  let fleet;
   try {
-    digest = JSON.parse(fs.readFileSync(digestPath, "utf8"));
+    fleet = readJson(fleetPath);
   } catch (err) {
-    core.warning(`Skipping fleet issue sync: invalid digest JSON (${err?.message || err}).`);
+    core.warning(`Skipping fleet issue sync: invalid fleet health JSON (${err?.message || err}).`);
     return;
   }
-  if (!digest || typeof digest !== "object" || !digest.badge) {
-    core.warning("Skipping fleet issue sync: digest payload missing badge.");
+  if (!Array.isArray(fleet?.vehicles)) {
+    core.warning("Skipping fleet issue sync: the fleet health JSON has no vehicle list.");
     return;
+  }
+  let dashboardUrl = "";
+  try {
+    dashboardUrl = String(readJson(digestPath).dashboard_url || "");
+  } catch {
+    // Only the link in the issue body is missing.
   }
 
   const labels = String(labelsCsv || "")
@@ -164,7 +159,8 @@ export async function syncFleetIssues({ github, context, core, digestPath, label
       state: "open",
       per_page: 100,
     });
-    const ops = planIssueOps(digest, existingIssues, { labels });
+    const ops = planIssueOps(fleet, existingIssues, { labels, minLevel, dashboardUrl });
+    for (const item of ops.kept) core.info(`Kept fleet drift issue #${item.issue_number} open: ${item.reason}.`);
 
     for (const item of ops.create) {
       const payload = {

@@ -29,13 +29,17 @@ inputs:
     required: false
     default: "watch"
   open-issue:
-    description: "Open or update one deduplicated GitHub issue per vehicle with active drift alerts, and close resolved ones (needs issues: write)."
+    description: "Open or update one GitHub issue per drifting vehicle, and close it when that vehicle reports ok again (needs issues: write)."
     required: false
     default: "false"
   issue-labels:
     description: "Comma-separated labels applied to fleet drift issues when open-issue is true."
     required: false
     default: "fleet-drift"
+  github-api-url:
+    description: "GitHub API base URL for the issue sync. Leave empty to use the runner's. For testing the action."
+    required: false
+    default: ""
   cli-version:
     description: "Version range of @flightassistant/cli to run with npx."
     required: false
@@ -87,17 +91,21 @@ runs:
         FA_NOTIFY_ON: ${{ inputs.notify-on }}
         FA_CLI_VERSION: ${{ inputs.cli-version }}
         FA_CLI_PATH: ${{ inputs.cli-path }}
+        FA_OPEN_ISSUE: ${{ inputs.open-issue == 'true' }}
         FLIGHTASSISTANT_NO_UPDATE_CHECK: "1"
       run: bash "${GITHUB_ACTION_PATH}/fleet.sh"
 
     - name: Sync GitHub issues for fleet drift
-      if: inputs.open-issue == 'true' && steps.fa.outputs.digest_json_path != ''
+      if: inputs.open-issue == 'true' && steps.fa.outputs.fleet_json_path != ''
       uses: actions/github-script@v7
       env:
+        FLEET_JSON_PATH: ${{ steps.fa.outputs.fleet_json_path }}
         DIGEST_JSON_PATH: ${{ steps.fa.outputs.digest_json_path }}
+        MIN_LEVEL: ${{ inputs.min-level }}
         ISSUE_LABELS: ${{ inputs.issue-labels }}
         SYNC_SCRIPT: ${{ github.action_path }}/sync-issues.mjs
       with:
+        base-url: ${{ inputs.github-api-url }}
         script: |
           const { pathToFileURL } = require("node:url");
           const mod = await import(pathToFileURL(process.env.SYNC_SCRIPT).href);
@@ -105,7 +113,9 @@ runs:
             github,
             context,
             core,
+            fleetPath: process.env.FLEET_JSON_PATH,
             digestPath: process.env.DIGEST_JSON_PATH,
+            minLevel: process.env.MIN_LEVEL,
             labelsCsv: process.env.ISSUE_LABELS || "",
           });
 
