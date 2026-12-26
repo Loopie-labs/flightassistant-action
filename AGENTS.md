@@ -1,7 +1,6 @@
 # Guide for people and coding agents
 
-**This repo is public.** A GitHub Action that uploads flight logs and checks the result. `action.yml` holds the inputs, `analyze.sh`
-does the work with the `fa` command line tool from
+**This repo is public.** GitHub Actions for FlightAssistant: root `action.yml` (`analyze.sh`) uploads flight logs and gates PRs, and `fleet/action.yml` (`fleet/fleet.sh`, `fleet/sync-issues.mjs`) monitors fleet drift on a schedule. Both wrap the `fa` command line tool from
 [flightassistant-clients](https://github.com/Loopie-labs/flightassistant-clients). Rules for passing or failing belong in that tool.
 
 - Customers use a major tag such as `@v2`, and some use `@main`, where a merge reaches them at once. Keep inputs and outputs working.

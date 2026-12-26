@@ -1,0 +1,124 @@
+name: "FlightAssistant fleet drift monitor"
+description: "Evaluate PX4 fleet health drift on a schedule, post Slack/Discord digests, and open deduplicated GitHub issues."
+branding:
+  icon: "activity"
+  color: "blue"
+
+inputs:
+  api-key:
+    description: "FlightAssistant Team API key. Store it as a repository secret, e.g. secrets.FLIGHTASSISTANT_API_KEY."
+    required: true
+  min-level:
+    description: "Minimum alert level to include in the digest: all | watch | alert."
+    required: false
+    default: "watch"
+  fail-on:
+    description: "Fail the job when fleet health reaches: none | watch | alert."
+    required: false
+    default: "none"
+  webhook-url:
+    description: "Optional Slack, Discord, or JSON incoming webhook URL."
+    required: false
+    default: ""
+  webhook-secret:
+    description: "Optional HMAC secret for signing the webhook payload."
+    required: false
+    default: ""
+  notify-on:
+    description: "When to deliver the webhook: always | watch | alert."
+    required: false
+    default: "watch"
+  open-issue:
+    description: "Open or update one deduplicated GitHub issue per vehicle with active drift alerts, and close resolved ones (needs issues: write)."
+    required: false
+    default: "false"
+  issue-labels:
+    description: "Comma-separated labels applied to fleet drift issues when open-issue is true."
+    required: false
+    default: "fleet-drift"
+  cli-version:
+    description: "Version range of @flightassistant/cli to run with npx."
+    required: false
+    default: "^1.4.0"
+  cli-path:
+    description: "Path to a local build of the CLI (cli/dist/cli.js) to run instead of the npm package. For testing the action."
+    required: false
+    default: ""
+  api-url:
+    description: "Optional API base URL (for a private FlightAssistant deployment)."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "fa exit code: 0 ok, 1 error, 2 usage error, 3 fleet check breached fail-on."
+    value: ${{ steps.fa.outputs.exit_code }}
+  badge:
+    description: "Fleet health badge: HEALTHY | WATCH | ALERT."
+    value: ${{ steps.fa.outputs.badge }}
+  alert-count:
+    description: "Number of matched fleet drift alerts."
+    value: ${{ steps.fa.outputs.alert_count }}
+  digest-json-path:
+    description: "Path to the machine-readable fleet digest JSON."
+    value: ${{ steps.fa.outputs.digest_json_path }}
+  report-path:
+    description: "Path to the Markdown fleet digest report."
+    value: ${{ steps.fa.outputs.report_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Evaluate fleet health with FlightAssistant
+      id: fa
+      shell: bash
+      env:
+        FLIGHTASSISTANT_API_KEY: ${{ inputs.api-key }}
+        FLIGHTASSISTANT_API_URL: ${{ inputs.api-url }}
+        FA_MIN_LEVEL: ${{ inputs.min-level }}
+        FA_FAIL_ON: ${{ inputs.fail-on }}
+        FA_WEBHOOK_URL: ${{ inputs.webhook-url }}
+        FA_WEBHOOK_SECRET: ${{ inputs.webhook-secret }}
+        FA_NOTIFY_ON: ${{ inputs.notify-on }}
+        FA_CLI_VERSION: ${{ inputs.cli-version }}
+        FA_CLI_PATH: ${{ inputs.cli-path }}
+        FLIGHTASSISTANT_NO_UPDATE_CHECK: "1"
+      run: bash "${GITHUB_ACTION_PATH}/fleet.sh"
+
+    - name: Sync GitHub issues for fleet drift
+      if: inputs.open-issue == 'true' && steps.fa.outputs.digest_json_path != ''
+      uses: actions/github-script@v7
+      env:
+        DIGEST_JSON_PATH: ${{ steps.fa.outputs.digest_json_path }}
+        ISSUE_LABELS: ${{ inputs.issue-labels }}
+        SYNC_SCRIPT: ${{ github.action_path }}/sync-issues.mjs
+      with:
+        script: |
+          const { pathToFileURL } = require("node:url");
+          const mod = await import(pathToFileURL(process.env.SYNC_SCRIPT).href);
+          await mod.syncFleetIssues({
+            github,
+            context,
+            core,
+            digestPath: process.env.DIGEST_JSON_PATH,
+            labelsCsv: process.env.ISSUE_LABELS || "",
+          });
+
+    - name: Fail when fleet health breaches threshold
+      if: steps.fa.outputs.exit_code != '0'
+      shell: bash
+      env:
+        FA_EXIT_CODE: ${{ steps.fa.outputs.exit_code }}
+        FA_BADGE: ${{ steps.fa.outputs.badge }}
+        FA_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        case "${FA_EXIT_CODE}" in
+          3) echo "::error::FlightAssistant fleet health is ${FA_BADGE} (threshold: ${FA_FAIL_ON}). See the job summary." ;;
+          *) echo "::error::FlightAssistant fleet check failed (exit ${FA_EXIT_CODE}). See the log above." ;;
+        esac
+        exit 1

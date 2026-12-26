@@ -1,8 +1,8 @@
 # Weekly FlightAssistant Fleet Drift Digest
 #
 # Copy into `.github/workflows/fleet-drift-digest.yml` in your flight-ops repository.
-# Requires a Team plan API key (`FLIGHTASSISTANT_API_KEY`) and either a Slack or
-# Discord incoming webhook URL (`FLIGHTASSISTANT_WEBHOOK_URL`).
+# Requires a Team plan API key (`FLIGHTASSISTANT_API_KEY`). Optional: a Slack or
+# Discord incoming webhook URL (`FLIGHTASSISTANT_WEBHOOK_URL`) and/or `open-issue: true`.
 
 name: Weekly fleet drift digest
 
@@ -13,33 +13,25 @@ on:
   workflow_dispatch:
     inputs:
       notify_on:
-        description: "Send notification condition (always | watch | alert)"
+        description: "Send webhook notification condition (always | watch | alert)"
         required: false
         default: "watch"
+
+permissions:
+  contents: read
+  issues: write   # only needed if open-issue is true
 
 jobs:
   fleet-digest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-node@v4
+      - uses: Loopie-labs/flightassistant-action/fleet@v2
         with:
-          node-version: "22"
-
-      - name: Evaluate fleet drift & send webhook digest
-        env:
-          FLIGHTASSISTANT_API_KEY: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
-          FLIGHTASSISTANT_WEBHOOK_URL: ${{ secrets.FLIGHTASSISTANT_WEBHOOK_URL }}
-          FLIGHTASSISTANT_WEBHOOK_SECRET: ${{ secrets.FLIGHTASSISTANT_WEBHOOK_SECRET }}
-          FLIGHTASSISTANT_NO_UPDATE_CHECK: "1"
-        run: |
-          ARGS=(
-            fleet
-            --webhook "${FLIGHTASSISTANT_WEBHOOK_URL}"
-            --min-level watch
-            --notify-on "${{ github.event.inputs.notify_on || 'watch' }}"
-            --fail-on alert
-          )
-          if [[ -n "${FLIGHTASSISTANT_WEBHOOK_SECRET:-}" ]]; then
-            ARGS+=(--webhook-secret "${FLIGHTASSISTANT_WEBHOOK_SECRET}")
-          fi
-          npx --yes "@flightassistant/cli@^1.4.0" "${ARGS[@]}"
+          api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+          min-level: watch
+          fail-on: alert
+          webhook-url: ${{ secrets.FLIGHTASSISTANT_WEBHOOK_URL }}
+          webhook-secret: ${{ secrets.FLIGHTASSISTANT_WEBHOOK_SECRET }}
+          notify-on: ${{ github.event.inputs.notify_on || 'watch' }}
+          open-issue: "true"
+          issue-labels: fleet-drift

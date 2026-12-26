@@ -152,6 +152,34 @@ jobs:
           compare-with: tag:main/x500
           comment-on-pr: "false"
 
+      - name: Fleet sub-action (watch digest + webhook + fail-on alert)
+        id: fleet_alert
+        continue-on-error: true
+        uses: ./fleet
+        with:
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          min-level: watch
+          fail-on: alert
+          webhook-url: https://hooks.slack.com/services/T00/B00/XXXX
+          notify-on: watch
+          open-issue: "false"
+
+      - name: Fleet sub-action (report-only passes when fail-on is none)
+        id: fleet_ok
+        uses: ./fleet
+        with:
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          min-level: alert
+          fail-on: none
+          open-issue: "false"
+
+      - name: Unit-test fleet issue planner
+        run: node --test test/sync-issues.test.mjs
+
       - name: Verify uploaded files, companion strip, and V2 outputs
         env:
           PUSH_OUTCOME: ${{ steps.push.outcome }}
@@ -161,21 +189,39 @@ jobs:
           NOTEVAL_REASONS: ${{ steps.v2_noteval.outputs.failure-reasons }}
           COMP_VERDICT: ${{ steps.v2_companion.outputs.verdict }}
           COMP_REPORT: ${{ steps.v2_companion.outputs.report-path }}
+          COMP_EVAL_JSON: ${{ steps.v2_companion.outputs.eval-json-path }}
           EXPIRED_OUTCOME: ${{ steps.expired.outcome }}
           TAGGED_VERDICT: ${{ steps.tagged.outputs.verdict }}
+          FLEET_ALERT_OUTCOME: ${{ steps.fleet_alert.outcome }}
+          FLEET_ALERT_BADGE: ${{ steps.fleet_alert.outputs.badge }}
+          FLEET_ALERT_COUNT: ${{ steps.fleet_alert.outputs.alert-count }}
+          FLEET_ALERT_JSON: ${{ steps.fleet_alert.outputs.digest-json-path }}
+          FLEET_OK_BADGE: ${{ steps.fleet_ok.outputs.badge }}
+          FLEET_OK_COUNT: ${{ steps.fleet_ok.outputs.alert-count }}
         run: |
           uploads=$(curl -fs http://127.0.0.1:8787/__uploads)
           companions=$(curl -fs http://127.0.0.1:8787/__companions)
+          webhooks=$(curl -fs http://127.0.0.1:8787/__webhooks)
           echo "Uploaded: $uploads"
           echo "Companions: $companions"
+          echo "Webhooks: $webhooks"
           test "$PUSH_OUTCOME" = "failure"
           test "$NOTHING_SKIPPED" = "true"
           test "$IGNORE_VERDICT" = "pass"
           test "$NOTEVAL_OUTCOME" = "failure"
           echo "$NOTEVAL_REASONS" | grep -q "battery_status"
           test "$COMP_VERDICT" = "pass"
+          test -s "$COMP_EVAL_JSON"
+          node -e 'const e=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(e.verdict!=="pass") process.exit(1);' "$COMP_EVAL_JSON"
           test "$EXPIRED_OUTCOME" = "failure"
           test "$TAGGED_VERDICT" = "pass"
+          test "$FLEET_ALERT_OUTCOME" = "failure"
+          test "$FLEET_ALERT_BADGE" = "ALERT"
+          test "$FLEET_ALERT_COUNT" = "2"
+          test -s "$FLEET_ALERT_JSON"
+          test "$FLEET_OK_BADGE" = "ALERT"
+          test "$FLEET_OK_COUNT" = "1"
+          echo "$webhooks" | grep -q "hooks.slack.com"
           grep -q '"main/x500"' baselines.json
           grep -q "FlightAssistant flight comparison" "$COMP_REPORT"
           raw_size=$(wc -c < flight-logs/companion.mcap)

@@ -102,6 +102,9 @@ outputs:
   report-path:
     description: "Path to the Markdown report."
     value: ${{ steps.fa.outputs.report_path }}
+  eval-json-path:
+    description: "Path to the machine-readable CI gate evaluation JSON (verdict, finding counts, annotations, and reasons)."
+    value: ${{ steps.fa.outputs.eval_json_path }}
   skipped:
     description: "true when changed-only found no new or changed logs, so nothing was analyzed."
     value: ${{ steps.fa.outputs.skipped }}

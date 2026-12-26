@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs `fa analyze` for the flight-analysis action. Inputs arrive as FA_* environment variables.
-# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, skipped, files.
+# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, eval_json_path, skipped, files.
 set -uo pipefail
 
 REPORT="${RUNNER_TEMP:-/tmp}/flightassistant-report.md"
@@ -47,6 +47,11 @@ finish() {
   cat "${REPORT}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   output exit_code "$1"
   output report_path "${REPORT}"
+  if [[ -s "${EVAL_FILE}" ]]; then
+    output eval_json_path "${EVAL_FILE}"
+  else
+    output eval_json_path ""
+  fi
   output skipped "$2"
   emit_eval_outputs "$1"
   exit 0

@@ -7,9 +7,54 @@ const PORT = Number(process.env.MOCK_PORT || 8787);
 const KEY = process.env.MOCK_API_KEY || "fa_selftest_key";
 const flights = new Map(); // id -> file name
 const companions = []; // [{ id, bytes }]
+const webhooks = []; // [{ webhook_url, min_level, notify_on, format }]
 const flightCompanions = new Set();
 const orderedIds = [];
 let next = 1;
+
+function fleetDigest(minLevel = "all") {
+  const allAlerts = [
+    {
+      vehicle_id: "veh-x500-01",
+      vehicle_name: "X500-Alpha",
+      level: "alert",
+      metric: "motor_imbalance",
+      message: "Motor 2 hover share drifted +8.4% over the last 7 flights.",
+      action: "Inspect motor 2 arm, prop balance, and ESC connectors.",
+    },
+    {
+      vehicle_id: "veh-x500-02",
+      vehicle_name: "X500-Bravo",
+      level: "watch",
+      metric: "pack_resistance",
+      message: "Pack internal resistance trending up (+18% over 12 flights).",
+      action: "Monitor cell sag under load.",
+    },
+  ];
+  const alerts = minLevel === "alert" ? allAlerts.filter((a) => a.level === "alert") : allAlerts;
+  const badge = alerts.some((a) => a.level === "alert")
+    ? "ALERT"
+    : alerts.some((a) => a.level === "watch")
+      ? "WATCH"
+      : "HEALTHY";
+  return {
+    event: "fleet.digest",
+    badge,
+    summary: { vehicles: 2, flights: 24, open_alerts: 1, open_watches: 1 },
+    alerts,
+    vehicles_needing_attention: alerts.map((a) => ({
+      id: a.vehicle_id,
+      name: a.vehicle_name,
+      status: a.level,
+      alert_count: 1,
+      insights: [a.message],
+    })),
+    peer_outliers: [],
+    battery_packs: [],
+    dashboard_url: "https://flightassistant.app/vehicles",
+    markdown: `### [${badge}] FlightAssistant Fleet Drift Digest\n\n2 vehicle(s) · 24 flights · 1 alert(s), 1 watch(es)\n`,
+  };
+}
 
 function report(id) {
   const fileName = flights.get(id) || "unknown.ulg";
@@ -76,6 +121,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/__uploads") return send(200, { files: [...flights.values()] });
   if (req.method === "GET" && url.pathname === "/__companions") return send(200, { companions });
+  if (req.method === "GET" && url.pathname === "/__webhooks") return send(200, { webhooks });
   if (req.method === "PUT" && url.pathname.startsWith("/upload/")) {
     res.writeHead(200);
     return res.end();
@@ -87,6 +133,26 @@ const server = http.createServer(async (req, res) => {
   const body = raw && String(req.headers["content-type"]).includes("application/json") ? JSON.parse(raw) : {};
   const flight = (id, status) => ({ id, status, file_name: flights.get(id), filename: flights.get(id), created_at: new Date().toISOString(), links: {} });
 
+  if (req.method === "GET" && url.pathname === "/v1/fleet/digest") {
+    const minLevel = url.searchParams.get("min_level") || "all";
+    return send(200, fleetDigest(minLevel));
+  }
+  if (req.method === "POST" && url.pathname === "/v1/fleet/digest/send") {
+    const digest = fleetDigest(body.min_level || "all");
+    webhooks.push({
+      webhook_url: body.webhook_url,
+      min_level: body.min_level,
+      notify_on: body.notify_on,
+      format: body.format,
+    });
+    return send(200, {
+      sent: true,
+      delivered: true,
+      badge: digest.badge,
+      matched_alerts: digest.alerts.length,
+      reason: "delivered",
+    });
+  }
   if (req.method === "GET" && url.pathname === "/v1/flights") {
     return send(200, {
       flights: [...orderedIds].reverse().map((id) => ({ ...flight(id, "ready") })),
