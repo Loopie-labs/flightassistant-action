@@ -79,6 +79,24 @@ A waiver stops applying after its `expires` date, and the report says so:
 [{ "pattern": "vibration.*", "expires": "2027-01-31", "issue": "#12", "reason": "New mounts on order" }]
 ```
 
+### GitHub Code Scanning (SARIF)
+
+Set `sarif: "true"` to upload a gate-aware SARIF 2.1.0 report. Only findings and coverage gaps that actually triggered a failing gate rule are emitted as `error`; non-gating findings on passing runs are emitted as `note`:
+
+```yaml
+- id: flight_gate
+  uses: Loopie-labs/flightassistant-action@v2
+  with:
+    path: out/flight.ulg
+    api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+    sarif: "true"
+
+- if: always() && steps.flight_gate.outputs.sarif-path != ''
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: ${{ steps.flight_gate.outputs.sarif-path }}
+```
+
 ### Check a fix (`Loopie-labs/flightassistant-action/verify@v2`)
 
 After a problem and its cause were recorded on a flight, check whether a new SITL or test flight still shows it:
@@ -159,6 +177,7 @@ With `open-issue: "true"`:
 | `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). To name the ones that matter, use `require-checks`. |
 | `require-checks` | no | `""` | Comma-separated areas that must have been evaluated, e.g. `control,vibration`. Areas: `flight_context`, `estimator`, `propulsion`, `crash`, `control`, `vibration`, `electrical`, `sensor_health`, `navigation`, `configuration`, `fixed_wing`, `vtol`. Needs CLI 1.8.0. An evaluated area can still hold single checks that had nothing to look at on this flight. |
 | `vehicle` | no | `""` | Name of the vehicle, for logs that do not say, as with simulators. Needs CLI 1.8.0. |
+| `sarif` | no | `false` | Write a gate-aware SARIF 2.1.0 report at `sarif-path` for GitHub Code Scanning (only gate-failing items are emitted as `error`; needs CLI 1.9.0). |
 | `waivers-file` | no | `""` | JSON file of findings to exclude, each with an optional expiry date, issue and reason. |
 | `compare-with` | no | `""` | Baseline flight ID, `latest` or `tag:<name>` to append a regression diff table (single-flight runs only). |
 | `baseline-file` | no | `.flightassistant/baselines.json` | JSON file that holds the tagged baselines. |
@@ -184,6 +203,8 @@ With `open-issue: "true"`:
 | `finding-counts` | JSON map of active finding counts by severity (`total`, `critical`, `high`, `medium`, `low`, `info`). |
 | `report-path` | Path to the generated Markdown report. |
 | `eval-json-path` | Path to the machine-readable CI gate evaluation JSON (verdict, finding counts, annotations, and reasons). |
+| `sarif-path` | Path to the SARIF 2.1.0 report when `sarif` is `true`. |
+| `investigate-url` | 1-click Web Chat deep-link prefilled with failing CI gate facts (empty when the gate passes; needs CLI 1.9.0). |
 | `skipped` | `true` when `changed-only` found no new or changed `.ulg` files. |
 | `files` | Number of `.ulg` files analyzed when `changed-only` is `true`. |
 

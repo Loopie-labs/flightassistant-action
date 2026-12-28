@@ -39,6 +39,10 @@ inputs:
     description: "Name of the vehicle, for logs that do not say which vehicle flew, as with simulators. The verify action needs it. Needs @flightassistant/cli 1.8.0 or later."
     required: false
     default: ""
+  sarif:
+    description: "Write a gate-aware SARIF 2.1.0 report at sarif-path for GitHub Code Scanning or audit archives (only gate-failing items are emitted as error). Needs @flightassistant/cli 1.9.0 or later."
+    required: false
+    default: "false"
   compare-with:
     description: "Baseline flight ID, 'latest' or 'tag:<name>' to append a regression diff table (single-flight runs only)."
     required: false
@@ -113,6 +117,12 @@ outputs:
   eval-json-path:
     description: "Path to the machine-readable CI gate evaluation JSON (verdict, finding counts, annotations, and reasons)."
     value: ${{ steps.fa.outputs.eval_json_path }}
+  sarif-path:
+    description: "Path to the SARIF 2.1.0 report when sarif is true."
+    value: ${{ steps.fa.outputs.sarif_path }}
+  investigate-url:
+    description: "1-click Web Chat deep-link prefilled with failing CI gate facts (empty when the gate passes)."
+    value: ${{ steps.fa.outputs.investigate_url }}
   skipped:
     description: "true when changed-only found no new or changed logs, so nothing was analyzed."
     value: ${{ steps.fa.outputs.skipped }}
@@ -141,6 +151,7 @@ runs:
         FA_FAIL_ON_NOT_EVALUATED: ${{ inputs.fail-on-not-evaluated }}
         FA_REQUIRE_CHECKS: ${{ inputs.require-checks }}
         FA_VEHICLE: ${{ inputs.vehicle }}
+        FA_SARIF: ${{ inputs.sarif }}
         FA_WAIVERS_FILE: ${{ inputs.waivers-file }}
         FA_COMPARE_WITH: ${{ inputs.compare-with }}
         FA_BASELINE_FILE: ${{ inputs.baseline-file }}
