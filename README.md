@@ -79,6 +79,20 @@ A waiver stops applying after its `expires` date, and the report says so:
 [{ "pattern": "vibration.*", "expires": "2027-01-31", "issue": "#12", "reason": "New mounts on order" }]
 ```
 
+### Fix Verification Gate (`Loopie-labs/flightassistant-action/verify@v2`)
+
+Verify that a new SITL or test-flight `.ulg` resolves a confirmed problem recorded on an earlier flight:
+
+```yaml
+- uses: Loopie-labs/flightassistant-action/verify@v2
+  with:
+    path: out/after_fix.ulg
+    verdict-flight-id: flt_earlier_incident
+    api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+```
+
+Outputs: `exit-code` (`0` fixed, `3` recurred/not tested), `status` (`fixed` | `still_there` | `change_not_made` | `not_tested`), `passed`, `report-path`, `result-json-path`.
+
 ### Scheduled Fleet Drift Monitor (`Loopie-labs/flightassistant-action/fleet@v2`)
 
 Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle drift (Team plan), send Slack/Discord digests, and optionally open/update one GitHub issue per drifting vehicle:
@@ -128,7 +142,9 @@ With `open-issue: "true"`:
 | `fail-on` | no | `high` | Fail when any finding is at or above `critical`, `high`, `medium`, `low`, or `none`. |
 | `fail-if` | no | `""` | Compound severity rules (e.g. `critical>=1, high>=3`). |
 | `ignore` | no | `""` | Comma-separated finding IDs or title globs to exclude from CI gating. |
-| `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). |
+| `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). Legacy; prefer `require-checks`. |
+| `require-checks` | no | `""` | Comma-separated check/capability globs that must be evaluated (e.g. `attitude,vibration,navigation.*`). |
+| `sarif` | no | `false` | Write a SARIF 2.1.0 report at `sarif-path` for GitHub Code Scanning (`github/codeql-action/upload-sarif`). |
 | `waivers-file` | no | `""` | JSON file of findings to exclude, each with an optional expiry date, issue and reason. |
 | `compare-with` | no | `""` | Baseline flight ID, `latest` or `tag:<name>` to append a regression diff table (single-flight runs only). |
 | `baseline-file` | no | `.flightassistant/baselines.json` | JSON file that holds the tagged baselines. |
@@ -154,6 +170,7 @@ With `open-issue: "true"`:
 | `finding-counts` | JSON map of active finding counts by severity (`total`, `critical`, `high`, `medium`, `low`, `info`). |
 | `report-path` | Path to the generated Markdown report. |
 | `eval-json-path` | Path to the machine-readable CI gate evaluation JSON (verdict, finding counts, annotations, and reasons). |
+| `sarif-path` | Path to the SARIF 2.1.0 report when `sarif` is `true`. |
 | `skipped` | `true` when `changed-only` found no new or changed `.ulg` files. |
 | `files` | Number of `.ulg` files analyzed when `changed-only` is `true`. |
 

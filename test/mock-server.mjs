@@ -132,8 +132,8 @@ function report(id) {
     observations: [],
     recommended_actions: bad ? ["Check propeller balance and how the flight controller is mounted."] : [],
     coverage: missingCov
-      ? { complete: false, evaluated: ["attitude"], not_logged: ["battery_status"], incomplete: [], not_applicable: [] }
-      : { complete: true, evaluated: ["attitude", "battery", "estimator", "vibration"], not_logged: [], incomplete: [], not_applicable: [] },
+      ? { complete: false, evaluated: ["attitude"], not_logged: ["battery_status"], not_exercised: ["offboard.setpoint"], incomplete: [], not_applicable: [] }
+      : { complete: true, evaluated: ["attitude", "battery", "estimator", "vibration"], not_logged: [], not_exercised: [], incomplete: [], not_applicable: [] },
     limitations: [],
     ...(hasCompanion
       ? {
@@ -223,6 +223,27 @@ const server = http.createServer(async (req, res) => {
       ...flight(id, "awaiting_upload"),
       links: { process: `/v1/flights/${id}/process` },
       upload: { url: `http://127.0.0.1:${PORT}/upload/${id}`, method: "PUT", headers: {}, expires_at: "2099-01-01T00:00:00Z", max_bytes: 100000000 },
+    });
+  }
+  if (req.method === "POST" && url.pathname === "/v1/tools/verify_fix") {
+    const targetName = flights.get(String(body.flight_id || "")) || String(body.flight_id || "");
+    const stillBad = /vibration/i.test(targetName);
+    const missing = /missing_cov/i.test(targetName);
+    const status = stillBad ? "still_there" : missing ? "not_tested" : "fixed";
+    return send(200, {
+      result: {
+        status,
+        ...(missing ? { why: "Required flight mode was not exercised on this flight." } : {}),
+        results: [
+          {
+            expectation: "Peak accelerometer vibration stays below 30 m/s^2",
+            kind: "metric",
+            outcome: stillBad ? "not_met" : missing ? "not_tested" : "met",
+            before: 38.0,
+            measured: stillBad ? 36.4 : missing ? null : 11.2,
+          },
+        ],
+      },
     });
   }
   if (req.method === "POST" && url.pathname === "/v1/flights/compare") {

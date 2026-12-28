@@ -28,7 +28,15 @@ inputs:
     required: false
     default: ""
   fail-on-not-evaluated:
-    description: "Fail the job if any diagnostic capability was not evaluated due to missing or incomplete topics."
+    description: "Fail the job if any diagnostic capability was not evaluated due to missing or incomplete topics (legacy; prefer require-checks)."
+    required: false
+    default: "false"
+  require-checks:
+    description: "Comma-separated check/capability globs that must be evaluated (e.g. 'attitude,vibration,navigation.*'). Fails if any match is not_logged, not_exercised, incomplete, error, or absent."
+    required: false
+    default: ""
+  sarif:
+    description: "Write a SARIF 2.1.0 report at sarif-path for GitHub Code Scanning or audit archives (requires @flightassistant/cli >= 1.8.0)."
     required: false
     default: "false"
   compare-with:
@@ -105,6 +113,9 @@ outputs:
   eval-json-path:
     description: "Path to the machine-readable CI gate evaluation JSON (verdict, finding counts, annotations, and reasons)."
     value: ${{ steps.fa.outputs.eval_json_path }}
+  sarif-path:
+    description: "Path to the SARIF 2.1.0 report when sarif is true."
+    value: ${{ steps.fa.outputs.sarif_path }}
   skipped:
     description: "true when changed-only found no new or changed logs, so nothing was analyzed."
     value: ${{ steps.fa.outputs.skipped }}
@@ -131,6 +142,8 @@ runs:
         FA_FAIL_IF: ${{ inputs.fail-if }}
         FA_IGNORE: ${{ inputs.ignore }}
         FA_FAIL_ON_NOT_EVALUATED: ${{ inputs.fail-on-not-evaluated }}
+        FA_REQUIRE_CHECKS: ${{ inputs.require-checks }}
+        FA_SARIF: ${{ inputs.sarif }}
         FA_WAIVERS_FILE: ${{ inputs.waivers-file }}
         FA_COMPARE_WITH: ${{ inputs.compare-with }}
         FA_BASELINE_FILE: ${{ inputs.baseline-file }}

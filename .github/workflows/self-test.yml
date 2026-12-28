@@ -151,6 +151,44 @@ jobs:
           cli-path: _clients/cli/dist/cli.js
           baseline-file: baselines.json
           compare-with: tag:main/x500
+          require-checks: "attitude,vibration"
+          sarif: "true"
+          comment-on-pr: "false"
+
+      - name: Require-checks fails when a required check is not_exercised or not_logged
+        id: req_fail
+        continue-on-error: true
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_missing_cov.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          fail-on: none
+          require-checks: "offboard.*,battery_*"
+          comment-on-pr: "false"
+
+      - name: Verify sub-action passes when fix holds
+        id: verify_pass
+        uses: ./verify
+        with:
+          path: flight-logs/2026-12-11_survey.ulg
+          verdict-flight-id: flt-selftest-1
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          comment-on-pr: "false"
+
+      - name: Verify sub-action fails when problem recurs
+        id: verify_fail
+        continue-on-error: true
+        uses: ./verify
+        with:
+          path: flight-logs/2026-12-11_vibration.ulg
+          verdict-flight-id: flt-selftest-1
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
           comment-on-pr: "false"
 
       - name: Fleet sub-action (watch digest + webhook + fail-on alert)
@@ -229,6 +267,15 @@ jobs:
           COMP_EVAL_JSON: ${{ steps.v2_companion.outputs.eval-json-path }}
           EXPIRED_OUTCOME: ${{ steps.expired.outcome }}
           TAGGED_VERDICT: ${{ steps.tagged.outputs.verdict }}
+          TAGGED_SARIF: ${{ steps.tagged.outputs.sarif-path }}
+          REQ_FAIL_OUTCOME: ${{ steps.req_fail.outcome }}
+          REQ_FAIL_REASONS: ${{ steps.req_fail.outputs.failure-reasons }}
+          VERIFY_PASS_STATUS: ${{ steps.verify_pass.outputs.status }}
+          VERIFY_PASS_PASSED: ${{ steps.verify_pass.outputs.passed }}
+          VERIFY_PASS_JSON: ${{ steps.verify_pass.outputs.result-json-path }}
+          VERIFY_FAIL_OUTCOME: ${{ steps.verify_fail.outcome }}
+          VERIFY_FAIL_STATUS: ${{ steps.verify_fail.outputs.status }}
+          VERIFY_FAIL_EXIT: ${{ steps.verify_fail.outputs.exit-code }}
           FLEET_ALERT_OUTCOME: ${{ steps.fleet_alert.outcome }}
           FLEET_ALERT_BADGE: ${{ steps.fleet_alert.outputs.badge }}
           FLEET_ALERT_COUNT: ${{ steps.fleet_alert.outputs.alert-count }}
@@ -262,6 +309,16 @@ jobs:
           node -e 'const e=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(e.verdict!=="pass") process.exit(1);' "$COMP_EVAL_JSON"
           test "$EXPIRED_OUTCOME" = "failure"
           test "$TAGGED_VERDICT" = "pass"
+          test -s "$TAGGED_SARIF"
+          node -e 'const s=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(s.version!=="2.1.0"||!Array.isArray(s.runs)) process.exit(1);' "$TAGGED_SARIF"
+          test "$REQ_FAIL_OUTCOME" = "failure"
+          echo "$REQ_FAIL_REASONS" | grep -q "offboard.setpoint"
+          test "$VERIFY_PASS_STATUS" = "fixed"
+          test "$VERIFY_PASS_PASSED" = "true"
+          test -s "$VERIFY_PASS_JSON"
+          test "$VERIFY_FAIL_OUTCOME" = "failure"
+          test "$VERIFY_FAIL_STATUS" = "still_there"
+          test "$VERIFY_FAIL_EXIT" = "3"
           test "$FLEET_ALERT_OUTCOME" = "failure"
           test "$FLEET_ALERT_BADGE" = "ALERT"
           test "$FLEET_ALERT_COUNT" = "2"

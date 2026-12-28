@@ -1,0 +1,132 @@
+name: "FlightAssistant fix verification"
+description: "Verify that a new PX4 .ulg flight log fixes a confirmed problem recorded on an earlier flight."
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Path to a new .ulg flight log (or an existing FlightAssistant flight ID) to verify."
+    required: true
+  verdict-flight-id:
+    description: "Earlier flight ID whose confirmed verdict is being verified."
+    required: true
+  verdict-id:
+    description: "Optional verdict ID when the earlier flight has multiple verdicts."
+    required: false
+    default: ""
+  api-key:
+    description: "FlightAssistant API key. Store it as a repository secret, e.g. secrets.FLIGHTASSISTANT_API_KEY."
+    required: true
+  label:
+    description: "Optional label for the uploaded flight."
+    required: false
+    default: ""
+  comment-on-pr:
+    description: "Post or update one PR comment with the verification summary (needs pull-requests: write)."
+    required: false
+    default: "true"
+  cli-version:
+    description: "Version range of @flightassistant/cli to run with npx."
+    required: false
+    default: "^1.8.0"
+  cli-path:
+    description: "Path to a local build of the CLI (cli/dist/cli.js) to run instead of the npm package. For testing the action."
+    required: false
+    default: ""
+  api-url:
+    description: "Optional API base URL (for a private FlightAssistant deployment)."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "fa exit code: 0 fixed, 1 error, 2 usage error, 3 still_there / change_not_made / not_tested."
+    value: ${{ steps.fa.outputs.exit_code }}
+  status:
+    description: "Verification status: fixed | still_there | change_not_made | not_tested | error."
+    value: ${{ steps.fa.outputs.status }}
+  passed:
+    description: "true when status is fixed, false otherwise."
+    value: ${{ steps.fa.outputs.passed }}
+  report-path:
+    description: "Path to the Markdown verification report."
+    value: ${{ steps.fa.outputs.report_path }}
+  result-json-path:
+    description: "Path to the machine-readable verification result JSON."
+    value: ${{ steps.fa.outputs.result_json_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Verify fix with FlightAssistant
+      id: fa
+      shell: bash
+      env:
+        FLIGHTASSISTANT_API_KEY: ${{ inputs.api-key }}
+        FLIGHTASSISTANT_API_URL: ${{ inputs.api-url }}
+        FA_PATH: ${{ inputs.path }}
+        FA_VERDICT_FLIGHT_ID: ${{ inputs.verdict-flight-id }}
+        FA_VERDICT_ID: ${{ inputs.verdict-id }}
+        FA_LABEL: ${{ inputs.label }}
+        FA_CLI_VERSION: ${{ inputs.cli-version }}
+        FA_CLI_PATH: ${{ inputs.cli-path }}
+        FLIGHTASSISTANT_NO_UPDATE_CHECK: "1"
+      run: bash "${GITHUB_ACTION_PATH}/verify.sh"
+
+    - name: Comment on the pull request
+      if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' && steps.fa.outputs.report_path != ''
+      uses: actions/github-script@v7
+      env:
+        REPORT_PATH: ${{ steps.fa.outputs.report_path }}
+      with:
+        script: |
+          const fs = require("node:fs");
+          const reportPath = process.env.REPORT_PATH;
+          if (!reportPath || !fs.existsSync(reportPath)) return;
+          const body = fs.readFileSync(reportPath, "utf8").slice(0, 65000);
+          const marker = "<!-- flightassistant-verify -->";
+          try {
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === "string" && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+          } catch (err) {
+            core.warning(`Could not post PR comment (fork PR or read-only token): ${err?.message || err}`);
+          }
+
+    - name: Fail when fix verification does not pass
+      if: steps.fa.outputs.exit_code != '0'
+      shell: bash
+      env:
+        FA_EXIT_CODE: ${{ steps.fa.outputs.exit_code }}
+        FA_STATUS: ${{ steps.fa.outputs.status }}
+      run: |
+        case "${FA_EXIT_CODE}" in
+          3) echo "::error::FlightAssistant fix verification did not pass (status: ${FA_STATUS}). See the job summary." ;;
+          *) echo "::error::FlightAssistant fix verification failed (exit ${FA_EXIT_CODE}). See the log above." ;;
+        esac
+        exit 1
