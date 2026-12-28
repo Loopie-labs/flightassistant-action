@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs `fa analyze` for the flight-analysis action. Inputs arrive as FA_* environment variables.
-# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, eval_json_path, skipped, files.
+# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, eval_json_path, sarif_path, investigate_url, skipped, files.
 set -uo pipefail
 
 RUN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/flightassistant-XXXXXX")"
 REPORT="${RUN_DIR}/report.md"
 EVAL_FILE="${RUN_DIR}/eval.json"
+SARIF_FILE="${RUN_DIR}/results.sarif"
 CLI_ERR="${RUN_DIR}/cli.err"
 output() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 
@@ -20,8 +21,9 @@ emit_eval_outputs() {
       const esc = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
       const reasons = Array.isArray(ev.failure_reasons) ? ev.failure_reasons.join("; ").replace(/[\r\n]+/g, " ") : "";
       const counts = JSON.stringify(ev.finding_counts || {});
+      const investigateUrl = ev.failed && typeof ev.investigate_url === "string" ? ev.investigate_url.replace(/[\r\n]+/g, "") : "";
       if (outPath && outPath !== "/dev/null") {
-        fs.appendFileSync(outPath, `verdict=${ev.verdict || "pass"}\nfailure_reasons=${reasons}\nfinding_counts=${counts}\n`);
+        fs.appendFileSync(outPath, `verdict=${ev.verdict || "pass"}\nfailure_reasons=${reasons}\nfinding_counts=${counts}\ninvestigate_url=${investigateUrl}\n`);
       }
       if (emitAnns && Array.isArray(ev.annotations)) {
         for (const a of ev.annotations) {
@@ -38,6 +40,7 @@ emit_eval_outputs() {
     fi
     output failure_reasons ""
     output finding_counts "{}"
+    output investigate_url ""
   fi
 }
 
@@ -52,12 +55,17 @@ finish() {
   else
     output eval_json_path ""
   fi
+  if [[ -s "${SARIF_FILE}" ]]; then
+    output sarif_path "${SARIF_FILE}"
+  else
+    output sarif_path ""
+  fi
   output skipped "$2"
   emit_eval_outputs "$1"
   exit 0
 }
 
-rm -f "${REPORT}" "${EVAL_FILE}" "${CLI_ERR}"
+rm -f "${REPORT}" "${EVAL_FILE}" "${SARIF_FILE}" "${CLI_ERR}"
 
 if [[ -z "${FLIGHTASSISTANT_API_URL:-}" ]]; then unset FLIGHTASSISTANT_API_URL; fi
 if [[ -z "${FLIGHTASSISTANT_API_KEY:-}" ]]; then
@@ -117,6 +125,7 @@ build_args() {
   if [[ "${FA_FAIL_ON_NOT_EVALUATED:-false}" == "true" ]]; then ARGS+=(--fail-on-not-evaluated); fi
   if [[ -n "${FA_REQUIRE_CHECKS:-}" ]]; then ARGS+=(--require-checks "${FA_REQUIRE_CHECKS}"); fi
   if [[ -n "${FA_VEHICLE:-}" ]]; then ARGS+=(--vehicle "${FA_VEHICLE}"); fi
+  if [[ "${FA_SARIF:-false}" == "true" ]]; then ARGS+=(--sarif "${SARIF_FILE}"); fi
   if [[ -n "${FA_WAIVERS_FILE:-}" ]]; then ARGS+=(--waivers-file "${FA_WAIVERS_FILE}"); fi
   if [[ -n "${FA_COMPARE_WITH:-}" ]]; then ARGS+=(--compare-with "${FA_COMPARE_WITH}"); fi
   if [[ -n "${FA_BASELINE_FILE:-}" ]]; then ARGS+=(--baseline-file "${FA_BASELINE_FILE}"); fi

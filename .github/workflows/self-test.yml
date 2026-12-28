@@ -168,6 +168,31 @@ jobs:
           require-checks: "control,electrical"
           comment-on-pr: "false"
 
+      - name: SARIF on failing gate emits error level and investigate-url
+        id: sarif_fail
+        continue-on-error: true
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_vibration.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          fail-on: high
+          sarif: "true"
+          comment-on-pr: "false"
+
+      - name: SARIF on passing gate emits no errors and empty investigate-url
+        id: sarif_pass
+        uses: ./
+        with:
+          path: flight-logs/2026-12-11_vibration.ulg
+          api-key: ${{ env.API_KEY }}
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          fail-on: none
+          sarif: "true"
+          comment-on-pr: "false"
+
       - name: Verify needs a vehicle to compare, so find the flight uploaded with one
         id: tagged_id
         run: echo "id=$(curl -fs http://127.0.0.1:8787/__vehicles | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).vehicles.find((v) => v[1] === "sim-x500")[0]')" >> "$GITHUB_OUTPUT"
@@ -300,6 +325,11 @@ jobs:
           TAGGED_VERDICT: ${{ steps.tagged.outputs.verdict }}
           REQ_FAIL_OUTCOME: ${{ steps.req_fail.outcome }}
           REQ_FAIL_REASONS: ${{ steps.req_fail.outputs.failure-reasons }}
+          SARIF_FAIL_OUTCOME: ${{ steps.sarif_fail.outcome }}
+          SARIF_FAIL_PATH: ${{ steps.sarif_fail.outputs.sarif-path }}
+          SARIF_FAIL_INVESTIGATE: ${{ steps.sarif_fail.outputs.investigate-url }}
+          SARIF_PASS_PATH: ${{ steps.sarif_pass.outputs.sarif-path }}
+          SARIF_PASS_INVESTIGATE: ${{ steps.sarif_pass.outputs.investigate-url }}
           VERIFY_PASS_STATUS: ${{ steps.verify_pass.outputs.status }}
           VERIFY_PASS_PASSED: ${{ steps.verify_pass.outputs.passed }}
           VERIFY_PASS_JSON: ${{ steps.verify_pass.outputs.result-json-path }}
@@ -345,6 +375,14 @@ jobs:
           test "$TAGGED_VERDICT" = "pass"
           test "$REQ_FAIL_OUTCOME" = "failure"
           echo "$REQ_FAIL_REASONS" | grep -q "electrical"
+          test "$SARIF_FAIL_OUTCOME" = "failure"
+          test -s "$SARIF_FAIL_PATH"
+          echo "$SARIF_FAIL_INVESTIGATE" | grep -q "/flights/"
+          echo "$SARIF_FAIL_INVESTIGATE" | grep -q "chat=new"
+          node -e 'const s=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(s.version!=="2.1.0" || !s.runs[0].results.some(r=>r.level==="error")) process.exit(1);' "$SARIF_FAIL_PATH"
+          test -s "$SARIF_PASS_PATH"
+          test -z "$SARIF_PASS_INVESTIGATE"
+          node -e 'const s=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); if(s.version!=="2.1.0" || s.runs[0].results.some(r=>r.level==="error")) process.exit(1);' "$SARIF_PASS_PATH"
           test "$VERIFY_PASS_STATUS" = "fixed"
           test "$VERIFY_PASS_PASSED" = "true"
           test -s "$VERIFY_PASS_JSON"
