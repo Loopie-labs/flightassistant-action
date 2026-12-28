@@ -79,6 +79,34 @@ A waiver stops applying after its `expires` date, and the report says so:
 [{ "pattern": "vibration.*", "expires": "2027-01-31", "issue": "#12", "reason": "New mounts on order" }]
 ```
 
+### Check a fix (`Loopie-labs/flightassistant-action/verify@v2`)
+
+After a problem and its cause were recorded on a flight, check whether a new SITL or test flight still shows it:
+
+```yaml
+- uses: Loopie-labs/flightassistant-action/verify@v2
+  with:
+    path: out/after_fix.ulg
+    verdict-flight-id: ${{ vars.PROBLEM_FLIGHT_ID }}   # the flight with the recorded problem
+    vehicle: sim-x500                                  # simulators only, see below
+    api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+```
+
+The job passes only for `fixed`:
+
+| `status` | Meaning |
+| --- | --- |
+| `fixed` | The problem was not seen on this one flight. A problem that comes and goes needs more flights. |
+| `still_there` | The problem was measured again. |
+| `change_not_made` | The problem was not seen, but the recommended setting is not in place. |
+| `not_tested` | This flight cannot tell. The report says why. |
+
+**Both flights must be of the same vehicle.** A flight controller writes its id into the log; simulators do not. Upload both
+flights with the same `vehicle` name, also the first one (the main action has the same input). Without it the answer is always
+`not_tested`. The new flight must also be flown after the problem was recorded.
+
+Outputs: `exit-code` (`0` fixed, `3` any other status), `status`, `passed`, `report-path`, `result-json-path`.
+
 ### Scheduled Fleet Drift Monitor (`Loopie-labs/flightassistant-action/fleet@v2`)
 
 Use the `fleet` sub-action on a cron schedule to monitor longitudinal vehicle drift (Team plan), send Slack/Discord digests, and optionally open/update one GitHub issue per drifting vehicle:
@@ -128,7 +156,9 @@ With `open-issue: "true"`:
 | `fail-on` | no | `high` | Fail when any finding is at or above `critical`, `high`, `medium`, `low`, or `none`. |
 | `fail-if` | no | `""` | Compound severity rules (e.g. `critical>=1, high>=3`). |
 | `ignore` | no | `""` | Comma-separated finding IDs or title globs to exclude from CI gating. |
-| `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). |
+| `fail-on-not-evaluated` | no | `false` | Fail when any capability is un-evaluated (`not_logged` or `incomplete`). To name the ones that matter, use `require-checks`. |
+| `require-checks` | no | `""` | Comma-separated areas that must have been evaluated, e.g. `control,vibration`. Areas: `flight_context`, `estimator`, `propulsion`, `crash`, `control`, `vibration`, `electrical`, `sensor_health`, `navigation`, `configuration`, `fixed_wing`, `vtol`. Needs CLI 1.8.0. An evaluated area can still hold single checks that had nothing to look at on this flight. |
+| `vehicle` | no | `""` | Name of the vehicle, for logs that do not say, as with simulators. Needs CLI 1.8.0. |
 | `waivers-file` | no | `""` | JSON file of findings to exclude, each with an optional expiry date, issue and reason. |
 | `compare-with` | no | `""` | Baseline flight ID, `latest` or `tag:<name>` to append a regression diff table (single-flight runs only). |
 | `baseline-file` | no | `.flightassistant/baselines.json` | JSON file that holds the tagged baselines. |

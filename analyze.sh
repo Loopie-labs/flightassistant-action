@@ -115,6 +115,8 @@ build_args() {
   if [[ -n "${FA_FAIL_IF:-}" ]]; then ARGS+=(--fail-if "${FA_FAIL_IF}"); fi
   if [[ -n "${FA_IGNORE:-}" ]]; then ARGS+=(--ignore "${FA_IGNORE}"); fi
   if [[ "${FA_FAIL_ON_NOT_EVALUATED:-false}" == "true" ]]; then ARGS+=(--fail-on-not-evaluated); fi
+  if [[ -n "${FA_REQUIRE_CHECKS:-}" ]]; then ARGS+=(--require-checks "${FA_REQUIRE_CHECKS}"); fi
+  if [[ -n "${FA_VEHICLE:-}" ]]; then ARGS+=(--vehicle "${FA_VEHICLE}"); fi
   if [[ -n "${FA_WAIVERS_FILE:-}" ]]; then ARGS+=(--waivers-file "${FA_WAIVERS_FILE}"); fi
   if [[ -n "${FA_COMPARE_WITH:-}" ]]; then ARGS+=(--compare-with "${FA_COMPARE_WITH}"); fi
   if [[ -n "${FA_BASELINE_FILE:-}" ]]; then ARGS+=(--baseline-file "${FA_BASELINE_FILE}"); fi
