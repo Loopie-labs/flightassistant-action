@@ -44,6 +44,7 @@ fi
 
 ARGS=(verify "${FA_PATH}" --verdict-flight "${FA_VERDICT_FLIGHT_ID}" --md -o "${REPORT}" --eval-out "${RESULT_JSON}" --quiet --no-color)
 if [[ -n "${FA_VERDICT_ID:-}" ]]; then ARGS+=(--verdict-id "${FA_VERDICT_ID}"); fi
+if [[ -n "${FA_VEHICLE:-}" ]]; then ARGS+=(--vehicle "${FA_VEHICLE}"); fi
 if [[ -n "${FA_LABEL:-}" ]]; then ARGS+=(--label "${FA_LABEL}"); fi
 
 if [[ -n "${FA_CLI_PATH:-}" ]]; then

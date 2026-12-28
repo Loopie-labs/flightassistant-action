@@ -8,6 +8,7 @@ const KEY = process.env.MOCK_API_KEY || "fa_selftest_key";
 const EMPTY_FLEET_KEY = "fa_selftest_empty_fleet"; // an account without vehicles
 const NO_FLEET_KEY = "fa_selftest_no_fleet"; // the digest works, GET /v1/fleet fails
 const flights = new Map(); // id -> file name
+const vehicleOf = new Map(); // id -> vehicle named at upload
 const companions = []; // [{ id, bytes }]
 const webhooks = []; // [{ webhook_url, min_level, notify_on, format }]
 const flightCompanions = new Set();
@@ -103,6 +104,9 @@ function githubIssues(req, url, body, send) {
   return true;
 }
 
+// The names the real API uses.
+const AREAS = ["flight_context", "estimator", "propulsion", "crash", "control", "vibration", "electrical", "sensor_health", "navigation", "configuration"];
+
 function report(id) {
   const fileName = flights.get(id) || "unknown.ulg";
   const bad = /vibration/i.test(fileName);
@@ -132,8 +136,8 @@ function report(id) {
     observations: [],
     recommended_actions: bad ? ["Check propeller balance and how the flight controller is mounted."] : [],
     coverage: missingCov
-      ? { complete: false, evaluated: ["attitude"], not_logged: ["battery_status"], not_exercised: ["offboard.setpoint"], incomplete: [], not_applicable: [] }
-      : { complete: true, evaluated: ["attitude", "battery", "estimator", "vibration"], not_logged: [], not_exercised: [], incomplete: [], not_applicable: [] },
+      ? { complete: false, evaluated: AREAS.filter((a) => a !== "electrical"), not_logged: ["electrical"], incomplete: [], not_applicable: ["fixed_wing", "vtol"] }
+      : { complete: true, evaluated: AREAS, not_logged: [], incomplete: [], not_applicable: ["fixed_wing", "vtol"] },
     limitations: [],
     ...(hasCompanion
       ? {
@@ -168,6 +172,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/__uploads") return send(200, { files: [...flights.values()] });
   if (req.method === "GET" && url.pathname === "/__companions") return send(200, { companions });
+  if (req.method === "GET" && url.pathname === "/__vehicles") return send(200, { vehicles: [...vehicleOf] });
   if (req.method === "GET" && url.pathname === "/__webhooks") return send(200, { webhooks });
   if (req.method === "GET" && url.pathname === "/__issues") return send(200, { issues });
   const raw = rawBuf.toString("utf8");
@@ -218,6 +223,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/v1/flights") {
     const id = `flt-selftest-${next++}`;
     flights.set(id, String(body.filename || "unknown.ulg"));
+    vehicleOf.set(id, body.manifest?.vehicle_id);
     orderedIds.push(id);
     return send(201, {
       ...flight(id, "awaiting_upload"),
@@ -226,21 +232,21 @@ const server = http.createServer(async (req, res) => {
     });
   }
   if (req.method === "POST" && url.pathname === "/v1/tools/verify_fix") {
-    const targetName = flights.get(String(body.flight_id || "")) || String(body.flight_id || "");
-    const stillBad = /vibration/i.test(targetName);
-    const missing = /missing_cov/i.test(targetName);
-    const status = stillBad ? "still_there" : missing ? "not_tested" : "fixed";
+    const stillBad = /vibration/i.test(flights.get(body.flight_id) || "");
+    // Like the real API: without a vehicle on both flights there is no answer.
+    const sameVehicle = Boolean(vehicleOf.get(body.flight_id)) && vehicleOf.get(body.flight_id) === vehicleOf.get(body.verdict_flight_id);
     return send(200, {
       result: {
-        status,
-        ...(missing ? { why: "Required flight mode was not exercised on this flight." } : {}),
+        status: !sameVehicle ? "not_tested" : stillBad ? "still_there" : "fixed",
+        ...(sameVehicle ? {} : { why: "One of the logs does not say which vehicle it is, so it may be another one." }),
         results: [
           {
             expectation: "Peak accelerometer vibration stays below 30 m/s^2",
-            kind: "metric",
-            outcome: stillBad ? "not_met" : missing ? "not_tested" : "met",
+            kind: "signal",
+            stat: "max",
+            outcome: stillBad ? "not_met" : "met",
             before: 38.0,
-            measured: stillBad ? 36.4 : missing ? null : 11.2,
+            measured: stillBad ? 36.4 : 11.2,
           },
         ],
       },

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Runs `fa analyze` for the flight-analysis action. Inputs arrive as FA_* environment variables.
-# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, eval_json_path, sarif_path, skipped, files.
+# Outputs: exit_code (0 ok, 1 error, 2 usage, 3 CI gate failed), verdict, failure_reasons, finding_counts, report_path, eval_json_path, skipped, files.
 set -uo pipefail
 
 RUN_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/flightassistant-XXXXXX")"
 REPORT="${RUN_DIR}/report.md"
 EVAL_FILE="${RUN_DIR}/eval.json"
-SARIF_FILE="${RUN_DIR}/results.sarif"
 CLI_ERR="${RUN_DIR}/cli.err"
 output() { echo "$1=$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 
@@ -52,11 +51,6 @@ finish() {
     output eval_json_path "${EVAL_FILE}"
   else
     output eval_json_path ""
-  fi
-  if [[ -s "${SARIF_FILE}" ]]; then
-    output sarif_path "${SARIF_FILE}"
-  else
-    output sarif_path ""
   fi
   output skipped "$2"
   emit_eval_outputs "$1"
@@ -122,7 +116,7 @@ build_args() {
   if [[ -n "${FA_IGNORE:-}" ]]; then ARGS+=(--ignore "${FA_IGNORE}"); fi
   if [[ "${FA_FAIL_ON_NOT_EVALUATED:-false}" == "true" ]]; then ARGS+=(--fail-on-not-evaluated); fi
   if [[ -n "${FA_REQUIRE_CHECKS:-}" ]]; then ARGS+=(--require-checks "${FA_REQUIRE_CHECKS}"); fi
-  if [[ "${FA_SARIF:-false}" == "true" ]]; then ARGS+=(--sarif "${SARIF_FILE}"); fi
+  if [[ -n "${FA_VEHICLE:-}" ]]; then ARGS+=(--vehicle "${FA_VEHICLE}"); fi
   if [[ -n "${FA_WAIVERS_FILE:-}" ]]; then ARGS+=(--waivers-file "${FA_WAIVERS_FILE}"); fi
   if [[ -n "${FA_COMPARE_WITH:-}" ]]; then ARGS+=(--compare-with "${FA_COMPARE_WITH}"); fi
   if [[ -n "${FA_BASELINE_FILE:-}" ]]; then ARGS+=(--baseline-file "${FA_BASELINE_FILE}"); fi
