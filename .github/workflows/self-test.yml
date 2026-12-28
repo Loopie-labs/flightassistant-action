@@ -191,6 +191,18 @@ jobs:
           cli-path: _clients/cli/dist/cli.js
           comment-on-pr: "false"
 
+      - name: Verify sub-action with wrong API key fails cleanly
+        id: verify_badkey
+        continue-on-error: true
+        uses: ./verify
+        with:
+          path: flight-logs/2026-12-11_survey.ulg
+          verdict-flight-id: flt-selftest-1
+          api-key: fa_wrong_key
+          api-url: ${{ env.API_URL }}
+          cli-path: _clients/cli/dist/cli.js
+          comment-on-pr: "false"
+
       - name: Fleet sub-action (watch digest + webhook + fail-on alert)
         id: fleet_alert
         continue-on-error: true
@@ -276,6 +288,8 @@ jobs:
           VERIFY_FAIL_OUTCOME: ${{ steps.verify_fail.outcome }}
           VERIFY_FAIL_STATUS: ${{ steps.verify_fail.outputs.status }}
           VERIFY_FAIL_EXIT: ${{ steps.verify_fail.outputs.exit-code }}
+          VERIFY_BADKEY_OUTCOME: ${{ steps.verify_badkey.outcome }}
+          VERIFY_BADKEY_STATUS: ${{ steps.verify_badkey.outputs.status }}
           FLEET_ALERT_OUTCOME: ${{ steps.fleet_alert.outcome }}
           FLEET_ALERT_BADGE: ${{ steps.fleet_alert.outputs.badge }}
           FLEET_ALERT_COUNT: ${{ steps.fleet_alert.outputs.alert-count }}
@@ -319,6 +333,8 @@ jobs:
           test "$VERIFY_FAIL_OUTCOME" = "failure"
           test "$VERIFY_FAIL_STATUS" = "still_there"
           test "$VERIFY_FAIL_EXIT" = "3"
+          test "$VERIFY_BADKEY_OUTCOME" = "failure"
+          test "$VERIFY_BADKEY_STATUS" = "error"
           test "$FLEET_ALERT_OUTCOME" = "failure"
           test "$FLEET_ALERT_BADGE" = "ALERT"
           test "$FLEET_ALERT_COUNT" = "2"

@@ -57,7 +57,13 @@ cat "${CLI_ERR}" >&2
 if [[ -s "${RESULT_JSON}" ]]; then
   if ! node -e '
     const fs = require("node:fs");
-    const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    let r;
+    try {
+      r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    } catch (err) {
+      process.stderr.write(`Invalid verification JSON: ${err.message}\n`);
+      process.exit(1);
+    }
     const outPath = process.argv[2];
     const status = String(r.status || "not_tested").replace(/[\r\n]+/g, " ").trim();
     const passed = r.passed === true || status === "fixed" ? "true" : "false";
@@ -65,6 +71,7 @@ if [[ -s "${RESULT_JSON}" ]]; then
       fs.appendFileSync(outPath, `status=${status}\npassed=${passed}\n`);
     }
   ' "${RESULT_JSON}" "${GITHUB_OUTPUT:-/dev/null}"; then
+    rm -f "${RESULT_JSON}"
     output status "error"
     output passed "false"
     CODE=1
