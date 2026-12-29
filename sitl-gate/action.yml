@@ -1,0 +1,150 @@
+name: "FlightAssistant local SITL & 5-margin gate"
+description: "Run deterministic offline PX4 + companion SITL regression and 5-margin HealthEnvelope gating with zero log uploads."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  ulog:
+    description: "Path to PX4 .ulg flight log (relative to repository root)."
+    required: true
+  bag:
+    description: "Optional companion .mcap, .db3, or .jsonl telemetry log (relative to repository root)."
+    required: false
+    default: ""
+  baseline:
+    description: "Optional baseline sitl_gate_report.json for metric and margin-drop regression checks."
+    required: false
+    default: ""
+  mission:
+    description: "Optional mission expectations JSON file."
+    required: false
+    default: ""
+  min-health-margin:
+    description: "Fail if any evaluated HealthEnvelope margin (propulsion, estimator, vibration, power, tracking) drops below this value (0.0..1.0)."
+    required: false
+    default: ""
+  max-margin-drop:
+    description: "Fail if any evaluated HealthEnvelope margin drops more than this vs baseline (e.g. 0.05)."
+    required: false
+    default: ""
+  min-offboard-rate-hz:
+    description: "Minimum acceptable p5 offboard setpoint rate in Hz."
+    required: false
+    default: "2.5"
+  max-vio-latency-ms:
+    description: "Maximum acceptable p95 external vision latency in ms."
+    required: false
+    default: "100.0"
+  max-pos-err-p95-m:
+    description: "Optional maximum acceptable p95 position tracking error in meters."
+    required: false
+    default: ""
+  ignore-events:
+    description: "Comma-separated PX4 event or finding IDs to ignore."
+    required: false
+    default: ""
+  image:
+    description: "SITL gate container image to run offline (--network none)."
+    required: false
+    default: "ghcr.io/loopie-labs/flightassistant-sitl-gate:latest"
+  comment-on-pr:
+    description: "Post or update one PR comment with the SITL gate and 5-margin HealthEnvelope table (needs pull-requests: write)."
+    required: false
+    default: "true"
+  gate-cmd:
+    description: "Optional local command override instead of docker run (used for action self-tests)."
+    required: false
+    default: ""
+
+outputs:
+  exit-code:
+    description: "Gate exit code: 0 pass, 1 gate failed, 2 usage/runtime error."
+    value: ${{ steps.gate.outputs.exit_code }}
+  verdict:
+    description: "Gate verdict: pass or fail."
+    value: ${{ steps.gate.outputs.verdict }}
+  overall-state:
+    description: "HealthEnvelope overall state: NOMINAL | CAUTION | DEGRADED | CRITICAL | UNKNOWN."
+    value: ${{ steps.gate.outputs.overall_state }}
+  min-margin:
+    description: "Minimum evaluated HealthEnvelope margin (0.0..1.0, or -1.0 when unknown)."
+    value: ${{ steps.gate.outputs.min_margin }}
+  report-json-path:
+    description: "Path to the machine-readable sitl_gate_report.json."
+    value: ${{ steps.gate.outputs.report_json_path }}
+  summary-md-path:
+    description: "Path to the Markdown summary report."
+    value: ${{ steps.gate.outputs.summary_md_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run local offline SITL & HealthEnvelope gate
+      id: gate
+      shell: bash
+      env:
+        FA_ULOG: ${{ inputs.ulog }}
+        FA_BAG: ${{ inputs.bag }}
+        FA_BASELINE: ${{ inputs.baseline }}
+        FA_MISSION: ${{ inputs.mission }}
+        FA_MIN_HEALTH_MARGIN: ${{ inputs.min-health-margin }}
+        FA_MAX_MARGIN_DROP: ${{ inputs.max-margin-drop }}
+        FA_MIN_OFFBOARD_RATE_HZ: ${{ inputs.min-offboard-rate-hz }}
+        FA_MAX_VIO_LATENCY_MS: ${{ inputs.max-vio-latency-ms }}
+        FA_MAX_POS_ERR_P95_M: ${{ inputs.max-pos-err-p95-m }}
+        FA_IGNORE_EVENTS: ${{ inputs.ignore-events }}
+        FA_IMAGE: ${{ inputs.image }}
+        FA_GATE_CMD: ${{ inputs.gate-cmd }}
+      run: bash "${GITHUB_ACTION_PATH}/run.sh"
+
+    - name: Comment on the pull request
+      if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' && steps.gate.outputs.summary_md_path != ''
+      uses: actions/github-script@v7
+      env:
+        SUMMARY_PATH: ${{ steps.gate.outputs.summary_md_path }}
+      with:
+        script: |
+          const fs = require("node:fs");
+          const summaryPath = process.env.SUMMARY_PATH;
+          if (!summaryPath || !fs.existsSync(summaryPath)) return;
+          const body = fs.readFileSync(summaryPath, "utf8").slice(0, 65000);
+          const marker = "<!-- flightassistant-sitl-gate -->";
+          try {
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === "string" && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+          } catch (err) {
+            core.warning(`Could not post PR comment (fork PR or read-only token): ${err?.message || err}`);
+          }
+
+    - name: Fail when SITL gate does not pass
+      if: steps.gate.outputs.exit_code != '0'
+      shell: bash
+      env:
+        FA_EXIT_CODE: ${{ steps.gate.outputs.exit_code }}
+        FA_VERDICT: ${{ steps.gate.outputs.verdict }}
+        FA_OVERALL_STATE: ${{ steps.gate.outputs.overall_state }}
+        FA_MIN_MARGIN: ${{ steps.gate.outputs.min_margin }}
+      run: |
+        echo "::error::FlightAssistant SITL gate failed (verdict=${FA_VERDICT}, state=${FA_OVERALL_STATE}, min_margin=${FA_MIN_MARGIN}, exit=${FA_EXIT_CODE})."
+        exit 1
