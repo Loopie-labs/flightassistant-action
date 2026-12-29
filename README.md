@@ -208,6 +208,21 @@ With `open-issue: "true"`:
 | `skipped` | `true` when `changed-only` found no new or changed `.ulg` files. |
 | `files` | Number of `.ulg` files analyzed when `changed-only` is `true`. |
 
+### Offline SITL & 5-Margin HealthEnvelope Gate (`./sitl-gate`)
+
+Run deterministic PX4 + companion SITL gating **entirely offline on your CI runner** (`--network none`, zero log uploads) and gate pull requests on the 5 normalized `HealthEnvelope` safety margins (`propulsion`, `estimator`, `vibration`, `power`, `tracking`):
+
+```yaml
+- name: Offline SITL & 5-margin HealthEnvelope gate
+  uses: Loopie-labs/flightassistant-action/sitl-gate@v2
+  with:
+    ulog: sitl-logs/xrce_dds_clean.ulg
+    bag: sitl-logs/xrce_dds_companion.mcap
+    baseline: sitl-logs/baseline_gate.json
+    min-health-margin: "0.35"
+    max-margin-drop: "0.05"
+```
+
 ## Data, Retention & Fork PRs
 
 - Raw `.ulg` files uploaded to FlightAssistant are covered by the 14-day retention policy; derived reports stay available until deleted (`fa delete <id>`).
