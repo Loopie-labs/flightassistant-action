@@ -416,3 +416,50 @@ jobs:
           slim_bytes=$(node -e 'const c=JSON.parse(process.argv[1]).companions; console.log(c[0]?.bytes ?? 999999)' "$companions")
           echo "Raw MCAP bytes: $raw_size, Uploaded slim multipart bytes: $slim_bytes"
           test "$slim_bytes" -lt "$raw_size"
+
+  sitl-gate-self-test:
+    name: Local SITL & 5-margin HealthEnvelope gate (self-test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: SITL gate passes when min-health-margin is met
+        id: sitl_pass
+        uses: ./sitl-gate
+        with:
+          ulog: flight.ulg
+          min-health-margin: "0.35"
+          max-margin-drop: "0.05"
+          comment-on-pr: "false"
+          gate-cmd: node test/mock-sitl-gate.mjs
+
+      - name: SITL gate fails when min-health-margin is violated
+        id: sitl_fail
+        continue-on-error: true
+        uses: ./sitl-gate
+        with:
+          ulog: flight.ulg
+          min-health-margin: "0.80"
+          comment-on-pr: "false"
+          gate-cmd: node test/mock-sitl-gate.mjs
+
+      - name: Assert SITL gate outputs
+        env:
+          PASS_VERDICT: ${{ steps.sitl_pass.outputs.verdict }}
+          PASS_STATE: ${{ steps.sitl_pass.outputs.overall-state }}
+          PASS_MARGIN: ${{ steps.sitl_pass.outputs.min-margin }}
+          PASS_SUMMARY: ${{ steps.sitl_pass.outputs.summary-md-path }}
+          FAIL_OUTCOME: ${{ steps.sitl_fail.outcome }}
+          FAIL_VERDICT: ${{ steps.sitl_fail.outputs.verdict }}
+          FAIL_EXIT: ${{ steps.sitl_fail.outputs.exit-code }}
+        run: |
+          test "$PASS_VERDICT" = "pass"
+          test "$PASS_STATE" = "NOMINAL"
+          test "$PASS_MARGIN" = "0.42"
+          grep -q "HealthEnvelope Margins" "$PASS_SUMMARY"
+          test "$FAIL_OUTCOME" = "failure"
+          test "$FAIL_VERDICT" = "fail"
+          test "$FAIL_EXIT" = "1"
