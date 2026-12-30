@@ -35,7 +35,7 @@ if [[ -n "${FA_GATE_CMD:-}" ]]; then
   EXIT_CODE=$?
   set -e
 else
-  ARGS=("$(_rel_path "$FA_ULOG")" "--report-json" "/out/sitl_gate_report.json" "--summary-md" "/out/sitl_gate_summary.md")
+  ARGS=("$(_rel_path "$FA_ULOG")" "--out" "/out/session" "--report-json" "/out/sitl_gate_report.json" "--summary-md" "/out/sitl_gate_summary.md")
   [[ -n "${FA_BAG:-}" ]] && ARGS+=("--bag" "$(_rel_path "$FA_BAG")")
   [[ -n "${FA_BASELINE:-}" ]] && ARGS+=("--baseline" "$(_rel_path "$FA_BASELINE")")
   [[ -n "${FA_MISSION:-}" ]] && ARGS+=("--mission" "$(_rel_path "$FA_MISSION")")
