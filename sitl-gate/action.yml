@@ -13,9 +13,17 @@ inputs:
     required: false
     default: ""
   baseline:
-    description: "Optional baseline sitl_gate_report.json for metric and margin-drop regression checks."
+    description: "Optional baseline sitl_gate_report.json for metric and margin-drop regression checks. Overrides auto-baseline when set."
     required: false
     default: ""
+  auto-baseline:
+    description: "Automatically restore the latest passing default-branch baseline from GitHub Actions Cache when baseline is not set, and save passing default-branch runs."
+    required: false
+    default: "true"
+  baseline-key:
+    description: "Scenario key for auto-baseline caching (use distinct keys when a repo runs multiple SITL scenarios)."
+    required: false
+    default: "default"
   mission:
     description: "Optional mission expectations JSON file."
     required: false
@@ -76,10 +84,24 @@ outputs:
   summary-md-path:
     description: "Path to the Markdown summary report."
     value: ${{ steps.gate.outputs.summary_md_path }}
+  baseline-used:
+    description: "Which baseline source was used: explicit | cache | none."
+    value: ${{ steps.gate.outputs.baseline_used }}
 
 runs:
   using: "composite"
   steps:
+    - name: Restore cached default-branch baseline
+      if: inputs.baseline == '' && inputs.auto-baseline == 'true'
+      id: restore_baseline
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/fa-sitl-baseline
+        key: fa-sitl-baseline-${{ inputs.baseline-key }}-${{ github.event.repository.default_branch || 'main' }}-${{ github.sha }}
+        restore-keys: |
+          fa-sitl-baseline-${{ inputs.baseline-key }}-${{ github.event.repository.default_branch || 'main' }}-
+
     - name: Run local offline SITL & HealthEnvelope gate
       id: gate
       shell: bash
@@ -87,6 +109,8 @@ runs:
         FA_ULOG: ${{ inputs.ulog }}
         FA_BAG: ${{ inputs.bag }}
         FA_BASELINE: ${{ inputs.baseline }}
+        FA_AUTO_BASELINE_PATH: ${{ runner.temp }}/fa-sitl-baseline/baseline.json
+        FA_AUTO_BASELINE: ${{ inputs.auto-baseline }}
         FA_MISSION: ${{ inputs.mission }}
         FA_MIN_HEALTH_MARGIN: ${{ inputs.min-health-margin }}
         FA_MAX_MARGIN_DROP: ${{ inputs.max-margin-drop }}
@@ -97,6 +121,25 @@ runs:
         FA_IMAGE: ${{ inputs.image }}
         FA_GATE_CMD: ${{ inputs.gate-cmd }}
       run: bash "${GITHUB_ACTION_PATH}/run.sh"
+
+    - name: Stage passing default-branch baseline for cache
+      if: inputs.baseline == '' && inputs.auto-baseline == 'true' && steps.gate.outputs.verdict == 'pass' && steps.gate.outputs.report_json_path != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == (github.event.repository.default_branch || 'main')
+      id: stage_baseline
+      shell: bash
+      env:
+        REPORT_JSON: ${{ steps.gate.outputs.report_json_path }}
+        BASELINE_DIR: ${{ runner.temp }}/fa-sitl-baseline
+      run: |
+        mkdir -p "$BASELINE_DIR"
+        cp "$REPORT_JSON" "$BASELINE_DIR/baseline.json"
+
+    - name: Save passing default-branch baseline to cache
+      if: steps.stage_baseline.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/fa-sitl-baseline
+        key: fa-sitl-baseline-${{ inputs.baseline-key }}-${{ github.ref_name }}-${{ github.sha }}
 
     - name: Comment on the pull request
       if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' && steps.gate.outputs.summary_md_path != ''

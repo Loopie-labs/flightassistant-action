@@ -17,10 +17,23 @@ _rel_path() {
   fi
 }
 
+BASELINE_USED="none"
+AUTO_BASELINE_FILE=""
+if [[ -n "${FA_BASELINE:-}" ]]; then
+  BASELINE_USED="explicit"
+elif [[ "${FA_AUTO_BASELINE:-true}" == "true" && -n "${FA_AUTO_BASELINE_PATH:-}" && -f "${FA_AUTO_BASELINE_PATH}" ]]; then
+  BASELINE_USED="cache"
+  AUTO_BASELINE_FILE="${FA_AUTO_BASELINE_PATH}"
+fi
+
 if [[ -n "${FA_GATE_CMD:-}" ]]; then
   ARGS=("$FA_ULOG" "--report-json" "$REPORT_JSON" "--summary-md" "$SUMMARY_MD")
   [[ -n "${FA_BAG:-}" ]] && ARGS+=("--bag" "$FA_BAG")
-  [[ -n "${FA_BASELINE:-}" ]] && ARGS+=("--baseline" "$FA_BASELINE")
+  if [[ "$BASELINE_USED" == "explicit" ]]; then
+    ARGS+=("--baseline" "$FA_BASELINE")
+  elif [[ "$BASELINE_USED" == "cache" ]]; then
+    ARGS+=("--baseline" "$AUTO_BASELINE_FILE")
+  fi
   [[ -n "${FA_MISSION:-}" ]] && ARGS+=("--mission" "$FA_MISSION")
   [[ -n "${FA_MIN_HEALTH_MARGIN:-}" ]] && ARGS+=("--min-health-margin" "$FA_MIN_HEALTH_MARGIN")
   [[ -n "${FA_MAX_MARGIN_DROP:-}" ]] && ARGS+=("--max-margin-drop" "$FA_MAX_MARGIN_DROP")
@@ -35,9 +48,15 @@ if [[ -n "${FA_GATE_CMD:-}" ]]; then
   EXIT_CODE=$?
   set -e
 else
+  DOCKER_MOUNTS=(-v "${WORK_ROOT}:/work:ro" -v "${OUT_DIR}:/out")
   ARGS=("$(_rel_path "$FA_ULOG")" "--out" "/out/session" "--report-json" "/out/sitl_gate_report.json" "--summary-md" "/out/sitl_gate_summary.md")
   [[ -n "${FA_BAG:-}" ]] && ARGS+=("--bag" "$(_rel_path "$FA_BAG")")
-  [[ -n "${FA_BASELINE:-}" ]] && ARGS+=("--baseline" "$(_rel_path "$FA_BASELINE")")
+  if [[ "$BASELINE_USED" == "explicit" ]]; then
+    ARGS+=("--baseline" "$(_rel_path "$FA_BASELINE")")
+  elif [[ "$BASELINE_USED" == "cache" ]]; then
+    DOCKER_MOUNTS+=(-v "$(dirname "$AUTO_BASELINE_FILE"):/baseline:ro")
+    ARGS+=("--baseline" "/baseline/$(basename "$AUTO_BASELINE_FILE")")
+  fi
   [[ -n "${FA_MISSION:-}" ]] && ARGS+=("--mission" "$(_rel_path "$FA_MISSION")")
   [[ -n "${FA_MIN_HEALTH_MARGIN:-}" ]] && ARGS+=("--min-health-margin" "$FA_MIN_HEALTH_MARGIN")
   [[ -n "${FA_MAX_MARGIN_DROP:-}" ]] && ARGS+=("--max-margin-drop" "$FA_MAX_MARGIN_DROP")
@@ -48,8 +67,7 @@ else
 
   set +e
   docker run --rm --network none \
-    -v "${WORK_ROOT}:/work:ro" \
-    -v "${OUT_DIR}:/out" \
+    "${DOCKER_MOUNTS[@]}" \
     "${FA_IMAGE}" \
     "${ARGS[@]}"
   EXIT_CODE=$?
@@ -86,6 +104,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "min_margin=${MIN_MARGIN}"
     echo "report_json_path=${REPORT_JSON}"
     echo "summary_md_path=${SUMMARY_MD}"
+    echo "baseline_used=${BASELINE_USED}"
   } >> "$GITHUB_OUTPUT"
 fi
 
