@@ -6,7 +6,51 @@
 
 Upload PX4 `.ulg` (and optional ROS 2 `.mcap` / `.db3` / MAVSDK `.jsonl` companion) flight logs to [FlightAssistant](https://flightassistant.app) in CI, strip bulk camera/LiDAR sensors locally before any companion data leaves your runner, gate PRs with compound rules and suppressions, compare against baseline flights, and post one updated PR summary comment.
 
-## Usage
+## Quick Start: Zero-Upload Offline SITL & 5-Margin Gate (No API Key)
+
+Gate every pull request on 5 physical safety margins (**Propulsion, Estimator, Vibration, Power, Tracking**) completely offline on your CI runner (`--network none`, zero log uploads, automatic `main` baselines):
+
+```yaml
+- name: Offline SITL & 5-margin HealthEnvelope gate
+  uses: Loopie-labs/flightassistant-action/sitl-gate@v2
+  with:
+    ulog: sitl-logs/flight.ulg
+    min-health-margin: "0.35"
+    max-margin-drop: "0.05"
+```
+
+Every PR gets one updated comment with a 1-line flight summary and 5-margin safety diff against `main` (see live example on [`flightassistant-action-demo#4`](https://github.com/Loopie-labs/flightassistant-action-demo/pull/4)):
+
+> **Duration:** `44.2s` · **Armed:** `Yes (34.0s)` · **Airborne:** `Yes (29.9s, max 3.0 m)` · **PX4:** `v1.16.0 (multicopter)` · **Stack:** `px4_xrce_dds` (synced ±24.0 ms)
+>
+> | Subsystem | Status | Margin | Baseline Delta | Limiting Signal |
+> | --- | --- | --- | --- | --- |
+> | Propulsion | 🟢 NOMINAL | `1.00` | `+0.00` | `propulsion.motor_imbalance` |
+> | Estimator | 🟢 NOMINAL | `0.97` | `+0.00` | `estimator.ekf_test_ratio` |
+> | Vibration | 🟢 NOMINAL | `1.00` | `+0.00` | `vibration.accel_p95` |
+> | Power | 🟢 NOMINAL | `0.66` | `+0.00` | `power.min_cell_v` |
+> | Tracking | 🟢 NOMINAL | `0.43` | `+0.00` | `tracking.pos_err_p95` |
+
+### Optional Stage 2 Escalation (Only on Failures)
+
+Passing flights **never** leave your runner. Add `escalate-on-fail: "true"` + `api-key` to escalate *only* failing PR flights to FlightAssistant for full root-cause diagnosis, 1-click Web Chat investigation, and `verify_fix`:
+
+```yaml
+- uses: Loopie-labs/flightassistant-action/sitl-gate@v2
+  with:
+    ulog: sitl-logs/flight.ulg
+    bag: sitl-logs/companion.mcap        # optional companion log
+    min-health-margin: "0.35"
+    max-margin-drop: "0.05"
+    escalate-on-fail: "true"
+    api-key: ${{ secrets.FLIGHTASSISTANT_API_KEY }}
+```
+
+> **Self-hosted runner tip:** If your simulator runs inside a root Docker container that bind-mounts `$GITHUB_WORKSPACE`, set `PYTHONDONTWRITEBYTECODE=1` in the container environment so Python does not leave root-owned `__pycache__` files behind for subsequent `actions/checkout` runs.
+
+---
+
+## Full Cloud Analysis Usage
 
 Pin workflows to a released major tag (`@v2`, or an immutable release tag like `@v2.0.0`) rather than `@main`. 
 
@@ -210,18 +254,20 @@ With `open-issue: "true"`:
 
 ### Offline SITL & 5-Margin HealthEnvelope Gate (`./sitl-gate`)
 
-Run deterministic PX4 + companion SITL gating **entirely offline on your CI runner** (`--network none`, zero log uploads) and gate pull requests on the 5 normalized `HealthEnvelope` safety margins (`propulsion`, `estimator`, `vibration`, `power`, `tracking`):
+See [Quick Start: Zero-Upload Offline SITL & 5-Margin Gate](#quick-start-zero-upload-offline-sitl--5-margin-gate-no-api-key) above.
 
-```yaml
-- name: Offline SITL & 5-margin HealthEnvelope gate
-  uses: Loopie-labs/flightassistant-action/sitl-gate@v2
-  with:
-    ulog: sitl-logs/xrce_dds_clean.ulg
-    bag: sitl-logs/xrce_dds_companion.mcap
-    baseline: sitl-logs/baseline_gate.json
-    min-health-margin: "0.35"
-    max-margin-drop: "0.05"
-```
+| `sitl-gate` Input | Default | Description |
+| --- | --- | --- |
+| `ulog` *(required)* | — | Path to PX4 `.ulg` flight log. |
+| `bag` | `""` | Optional companion `.mcap`, `.db3`, or `.jsonl` log. |
+| `baseline` | `""` | Optional pinned `sitl_gate_report.json` (overrides `auto-baseline`). |
+| `auto-baseline` | `true` | Automatically cache passing default-branch baselines and restore them on PRs. |
+| `baseline-key` | `default` | Scenario key for `auto-baseline` caching when running multiple missions. |
+| `min-health-margin` | `""` | Fail if any evaluated margin drops below this floor (`0.0..1.0`, e.g. `0.35`). |
+| `max-margin-drop` | `""` | Fail if any evaluated margin drops more than this vs baseline (e.g. `0.05`). |
+| `escalate-on-fail` | `false` | Escalate *only* failing flights to FlightAssistant Cloud/Enterprise for root-cause diagnosis. |
+| `api-key` | `""` | FlightAssistant API key (used only when `escalate-on-fail` is `true` and the offline gate fails). |
+| `comment-on-pr` | `true` | Post or update one PR comment (`pull-requests: write`). |
 
 ## Data, Retention & Fork PRs
 

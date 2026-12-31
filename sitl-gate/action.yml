@@ -60,6 +60,30 @@ inputs:
     description: "Post or update one PR comment with the SITL gate and 5-margin HealthEnvelope table (needs pull-requests: write)."
     required: false
     default: "true"
+  escalate-on-fail:
+    description: "When true (and api-key is set), escalate ONLY failing offline flights to FlightAssistant Cloud/Enterprise for full root-cause diagnosis and 1-click Web Chat investigation. Passing flights never leave your runner."
+    required: false
+    default: "false"
+  api-key:
+    description: "Optional FlightAssistant API key, used only when escalate-on-fail is true and the offline gate fails."
+    required: false
+    default: ""
+  api-url:
+    description: "Optional FlightAssistant API base URL (for self-hosted / Enterprise deployments when escalate-on-fail is true)."
+    required: false
+    default: ""
+  vehicle:
+    description: "Optional simulator vehicle name for Stage 2 escalation and verify_fix matching."
+    required: false
+    default: ""
+  cli-version:
+    description: "Version range of @flightassistant/cli used for optional Stage 2 escalation."
+    required: false
+    default: "^1.9.0"
+  cli-path:
+    description: "Optional local CLI path for Stage 2 escalation self-tests."
+    required: false
+    default: ""
   gate-cmd:
     description: "Optional local command override instead of docker run (used for action self-tests)."
     required: false
@@ -87,6 +111,9 @@ outputs:
   baseline-used:
     description: "Which baseline source was used: explicit | cache | none."
     value: ${{ steps.gate.outputs.baseline_used }}
+  investigate-url:
+    description: "1-click FlightAssistant Web Chat deep-link when escalate-on-fail ran on a failing flight."
+    value: ${{ steps.escalate.outputs.investigate_url }}
 
 runs:
   using: "composite"
@@ -140,6 +167,56 @@ runs:
       with:
         path: ${{ runner.temp }}/fa-sitl-baseline
         key: fa-sitl-baseline-${{ inputs.baseline-key }}-${{ github.ref_name }}-${{ github.sha }}
+
+    - name: Escalate failing flight to FlightAssistant (Stage 2)
+      if: inputs.escalate-on-fail == 'true' && inputs.api-key != '' && steps.gate.outputs.exit_code != '0'
+      id: escalate
+      continue-on-error: true
+      shell: bash
+      env:
+        FLIGHTASSISTANT_API_KEY: ${{ inputs.api-key }}
+        FLIGHTASSISTANT_API_URL: ${{ inputs.api-url }}
+        FA_PATH: ${{ inputs.ulog }}
+        FA_COMPANION: ${{ inputs.bag }}
+        FA_VEHICLE: ${{ inputs.vehicle }}
+        FA_FAIL_ON: "none"
+        FA_ANNOTATIONS: "false"
+        FA_RECURSIVE: "false"
+        FA_LABEL: ${{ github.ref_name }}@${{ github.sha }}
+        FA_CLI_VERSION: ${{ inputs.cli-version }}
+        FA_CLI_PATH: ${{ inputs.cli-path }}
+        FA_CHANGED_ONLY: "false"
+        FLIGHTASSISTANT_NO_UPDATE_CHECK: "1"
+        SUMMARY_MD: ${{ steps.gate.outputs.summary_md_path }}
+      run: bash "${GITHUB_ACTION_PATH}/../analyze.sh"
+
+    - name: Append Stage 2 diagnosis to PR summary
+      if: steps.escalate.outcome == 'success' && (steps.escalate.outputs.investigate_url != '' || steps.escalate.outputs.report_path != '') && steps.gate.outputs.summary_md_path != ''
+      shell: bash
+      env:
+        SUMMARY_MD: ${{ steps.gate.outputs.summary_md_path }}
+        INVESTIGATE_URL: ${{ steps.escalate.outputs.investigate_url }}
+        STAGE2_REPORT: ${{ steps.escalate.outputs.report_path }}
+      run: |
+        if [[ -f "${SUMMARY_MD}" ]]; then
+          {
+            echo ""
+            echo "---"
+            echo "### Stage 2 Root-Cause Diagnosis (FlightAssistant)"
+            echo ""
+            if [[ -n "${INVESTIGATE_URL:-}" ]]; then
+              echo "- **1-click investigation:** [Open failing flight in FlightAssistant](${INVESTIGATE_URL})"
+            fi
+            if [[ -n "${STAGE2_REPORT:-}" && -f "${STAGE2_REPORT}" ]]; then
+              echo ""
+              echo "<details><summary>Full FlightAssistant diagnostic report</summary>"
+              echo ""
+              cat "${STAGE2_REPORT}"
+              echo ""
+              echo "</details>"
+            fi
+          } >> "${SUMMARY_MD}"
+        fi
 
     - name: Comment on the pull request
       if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request' && steps.gate.outputs.summary_md_path != ''
