@@ -179,7 +179,8 @@ runs:
         FA_PATH: ${{ inputs.ulog }}
         FA_COMPANION: ${{ inputs.bag }}
         FA_VEHICLE: ${{ inputs.vehicle }}
-        FA_FAIL_ON: "none"
+        FA_FAIL_ON: "medium"
+        FA_ALWAYS_INVESTIGATE_URL: "true"
         FA_ANNOTATIONS: "false"
         FA_RECURSIVE: "false"
         FA_LABEL: ${{ github.ref_name }}@${{ github.sha }}

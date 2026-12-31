@@ -21,7 +21,13 @@ emit_eval_outputs() {
       const esc = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
       const reasons = Array.isArray(ev.failure_reasons) ? ev.failure_reasons.join("; ").replace(/[\r\n]+/g, " ") : "";
       const counts = JSON.stringify(ev.finding_counts || {});
-      const investigateUrl = ev.failed && typeof ev.investigate_url === "string" ? ev.investigate_url.replace(/[\r\n]+/g, "") : "";
+      const forceUrl = process.argv[4] === "true";
+      let investigateUrl = (ev.failed || forceUrl) && typeof ev.investigate_url === "string" ? ev.investigate_url.replace(/[\r\n]+/g, "") : "";
+      if (!investigateUrl && forceUrl && process.argv[5] && fs.existsSync(process.argv[5])) {
+        const md = fs.readFileSync(process.argv[5], "utf8");
+        const m = md.match(/https?:\/\/[^\s)]+\/flights\/[0-9a-f-]{8,}(?:\?[^\s)]*)?/i);
+        if (m) investigateUrl = m[0].includes("chat=") ? m[0] : `${m[0]}?chat=new`;
+      }
       if (outPath && outPath !== "/dev/null") {
         fs.appendFileSync(outPath, `verdict=${ev.verdict || "pass"}\nfailure_reasons=${reasons}\nfinding_counts=${counts}\ninvestigate_url=${investigateUrl}\n`);
       }
@@ -31,7 +37,7 @@ emit_eval_outputs() {
           process.stdout.write(`::${level}::${esc(a.message)}\n`);
         }
       }
-    ' "${EVAL_FILE}" "${GITHUB_OUTPUT:-/dev/null}" "${FA_ANNOTATIONS:-true}"
+    ' "${EVAL_FILE}" "${GITHUB_OUTPUT:-/dev/null}" "${FA_ANNOTATIONS:-true}" "${FA_ALWAYS_INVESTIGATE_URL:-false}" "${REPORT}"
   else
     if [[ "${code}" == "0" ]]; then
       output verdict "pass"
